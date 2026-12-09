@@ -47,9 +47,15 @@ Point `--prod` and `--evals` at your own OTLP/JSON exports (a file or a director
 - `--ngram N`: path detail level. `1` groups runs by which tools ran. `2` (the default) also distinguishes order and retries.
 - `--json`: the full result, for scripts.
 - `--top`: how many gaps to list.
-- `--max-file-size MIB` (default 512): the largest `.json` file read whole. Larger files are only read as JSON Lines, which streams.
+- `--max-file-size MIB` (default 512): the largest `.json` file read whole. Larger files are only read as JSON Lines, which streams. It also caps the length of any one JSON Lines line.
 
-If no tool spans are recognised in your traces, Antumbra prints a warning on stderr instead of silently reporting every run as `(no tools)`.
+If no tool spans are recognised in your traces, or no eval runs are found, Antumbra prints a warning on stderr instead of silently reporting a misleading number.
+
+Exit codes:
+
+- `0`: the report was produced (warnings, if any, are on stderr).
+- `1`: an internal error. No trace content is shown; please report it.
+- `2`: bad input, such as a missing path, invalid JSON or no production runs.
 
 ## What Antumbra keeps from your traces
 

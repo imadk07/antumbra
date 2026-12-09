@@ -132,12 +132,37 @@ def test_duplicate_span_ids_warn_and_keep_the_first(tmp_path: Path) -> None:
 
 
 def test_oversized_json_is_refused_unless_it_is_json_lines(tmp_path: Path) -> None:
-    request = synth.request(synth.run_spans("t-x", ["a"]))
+    requests = [synth.request(synth.run_spans(t, ["a"])) for t in ("t-x", "t-y")]
+    line_len = max(len(json.dumps(r)) for r in requests)
     pretty = tmp_path / "pretty.json"
-    pretty.write_text(json.dumps(request, indent=2))
+    pretty.write_text(json.dumps(requests[0], indent=2))
     lines = tmp_path / "lines.json"
-    lines.write_text(json.dumps(request) + "\n")
+    lines.write_text("".join(json.dumps(r) + "\n" for r in requests))
+    limit = line_len + 1  # each line fits, neither whole file does
 
     with pytest.raises(TraceReadError, match="max-file-size"):
-        read_runs(pretty, max_file_bytes=10)
-    assert [r.run_id for r in read_runs(lines, max_file_bytes=10)] == ["t-x"]
+        read_runs(pretty, max_file_bytes=limit)
+    assert [r.run_id for r in read_runs(lines, max_file_bytes=limit)] == ["t-x", "t-y"]
+
+
+def test_a_json_lines_line_longer_than_the_limit_is_refused(tmp_path: Path) -> None:
+    request = synth.request(synth.run_spans("t-x", ["a"]))
+    trace_file = tmp_path / "t.jsonl"
+    trace_file.write_text(json.dumps(request) + "\n")
+
+    with pytest.raises(TraceReadError, match=r"t\.jsonl:1: line longer than --max-file-size"):
+        read_runs(trace_file, max_file_bytes=100)
+
+
+def test_file_names_and_trace_ids_cannot_inject_control_sequences(tmp_path: Path) -> None:
+    evil = tmp_path / "evil\x1b]0;PWNED\x07.json"
+    evil.write_text("not json")
+    with pytest.raises(TraceReadError) as err:
+        read_runs(tmp_path)
+    assert str(err.value).isprintable()
+
+    span = synth.tool_span("t‮\x1bevil", "s1", "a", start_ns=0, end_ns=1)
+    (tmp_path / "evil\x1b]0;PWNED\x07.json").write_text(json.dumps(synth.request([span])))
+    warnings: list[str] = []
+    (run,) = read_runs(tmp_path, warnings=warnings)
+    assert run.run_id == "t??evil"
