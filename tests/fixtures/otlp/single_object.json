@@ -1,0 +1,262 @@
+{
+  "resourceSpans": [
+    {
+      "resource": {
+        "attributes": [
+          {
+            "key": "service.name",
+            "value": {
+              "stringValue": "agent"
+            }
+          }
+        ]
+      },
+      "scopeSpans": [
+        {
+          "scope": {
+            "name": "antumbra.synth"
+          },
+          "spans": [
+            {
+              "traceId": "t-a",
+              "spanId": "t-a-root",
+              "name": "agent",
+              "kind": 1,
+              "startTimeUnixNano": "0",
+              "endTimeUnixNano": "5000000",
+              "attributes": [
+                {
+                  "key": "openinference.span.kind",
+                  "value": {
+                    "stringValue": "AGENT"
+                  }
+                }
+              ],
+              "status": {}
+            },
+            {
+              "traceId": "t-a",
+              "spanId": "t-a-llm",
+              "name": "llm",
+              "kind": 1,
+              "startTimeUnixNano": "1000000",
+              "endTimeUnixNano": "1999999",
+              "attributes": [
+                {
+                  "key": "openinference.span.kind",
+                  "value": {
+                    "stringValue": "LLM"
+                  }
+                },
+                {
+                  "key": "llm.token_count.total",
+                  "value": {
+                    "intValue": "42"
+                  }
+                },
+                {
+                  "key": "input.value",
+                  "value": {
+                    "stringValue": "SECRET_USER_TEXT"
+                  }
+                }
+              ],
+              "status": {},
+              "parentSpanId": "t-a-root"
+            },
+            {
+              "traceId": "t-a",
+              "spanId": "t-a-t0",
+              "name": "tool lookup_order",
+              "kind": 1,
+              "startTimeUnixNano": "2000000",
+              "endTimeUnixNano": "2999999",
+              "attributes": [
+                {
+                  "key": "openinference.span.kind",
+                  "value": {
+                    "stringValue": "TOOL"
+                  }
+                },
+                {
+                  "key": "tool.name",
+                  "value": {
+                    "stringValue": "lookup_order"
+                  }
+                },
+                {
+                  "key": "input.value",
+                  "value": {
+                    "stringValue": "SECRET_USER_TEXT"
+                  }
+                }
+              ],
+              "status": {
+                "code": "STATUS_CODE_ERROR",
+                "message": "timed out"
+              },
+              "parentSpanId": "t-a-root",
+              "events": [
+                {
+                  "name": "exception",
+                  "timeUnixNano": "2999999",
+                  "attributes": [
+                    {
+                      "key": "exception.type",
+                      "value": {
+                        "stringValue": "TimeoutError"
+                      }
+                    },
+                    {
+                      "key": "exception.message",
+                      "value": {
+                        "stringValue": "SECRET_USER_TEXT"
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "traceId": "t-a",
+              "spanId": "t-a-t1",
+              "name": "tool lookup_order",
+              "kind": 1,
+              "startTimeUnixNano": "3000000",
+              "endTimeUnixNano": "3999999",
+              "attributes": [
+                {
+                  "key": "openinference.span.kind",
+                  "value": {
+                    "stringValue": "TOOL"
+                  }
+                },
+                {
+                  "key": "tool.name",
+                  "value": {
+                    "stringValue": "lookup_order"
+                  }
+                },
+                {
+                  "key": "input.value",
+                  "value": {
+                    "stringValue": "SECRET_USER_TEXT"
+                  }
+                }
+              ],
+              "status": {},
+              "parentSpanId": "t-a-root"
+            },
+            {
+              "traceId": "t-a",
+              "spanId": "t-a-t2",
+              "name": "tool ask_user",
+              "kind": 1,
+              "startTimeUnixNano": "4000000",
+              "endTimeUnixNano": "4999999",
+              "attributes": [
+                {
+                  "key": "openinference.span.kind",
+                  "value": {
+                    "stringValue": "TOOL"
+                  }
+                },
+                {
+                  "key": "tool.name",
+                  "value": {
+                    "stringValue": "ask_user"
+                  }
+                },
+                {
+                  "key": "input.value",
+                  "value": {
+                    "stringValue": "SECRET_USER_TEXT"
+                  }
+                }
+              ],
+              "status": {},
+              "parentSpanId": "t-a-root"
+            },
+            {
+              "traceId": "t-b",
+              "spanId": "t-b-root",
+              "name": "agent",
+              "kind": 1,
+              "startTimeUnixNano": "10000000000",
+              "endTimeUnixNano": "10003000000",
+              "attributes": [
+                {
+                  "key": "openinference.span.kind",
+                  "value": {
+                    "stringValue": "AGENT"
+                  }
+                }
+              ],
+              "status": {}
+            },
+            {
+              "traceId": "t-b",
+              "spanId": "t-b-llm",
+              "name": "llm",
+              "kind": 1,
+              "startTimeUnixNano": "10001000000",
+              "endTimeUnixNano": "10001999999",
+              "attributes": [
+                {
+                  "key": "openinference.span.kind",
+                  "value": {
+                    "stringValue": "LLM"
+                  }
+                },
+                {
+                  "key": "llm.token_count.total",
+                  "value": {
+                    "intValue": "42"
+                  }
+                },
+                {
+                  "key": "input.value",
+                  "value": {
+                    "stringValue": "SECRET_USER_TEXT"
+                  }
+                }
+              ],
+              "status": {},
+              "parentSpanId": "t-b-root"
+            },
+            {
+              "traceId": "t-b",
+              "spanId": "t-b-t0",
+              "name": "tool search_kb",
+              "kind": 1,
+              "startTimeUnixNano": "10002000000",
+              "endTimeUnixNano": "10002999999",
+              "attributes": [
+                {
+                  "key": "openinference.span.kind",
+                  "value": {
+                    "stringValue": "TOOL"
+                  }
+                },
+                {
+                  "key": "tool.name",
+                  "value": {
+                    "stringValue": "search_kb"
+                  }
+                },
+                {
+                  "key": "input.value",
+                  "value": {
+                    "stringValue": "SECRET_USER_TEXT"
+                  }
+                }
+              ],
+              "status": {},
+              "parentSpanId": "t-b-root"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

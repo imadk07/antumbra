@@ -1,0 +1,81 @@
+import pytest
+from helpers import make_run
+
+from antumbra.coverage import compute_coverage
+
+
+def test_hand_worked_example() -> None:
+    prod = (
+        [make_run(f"a{i}", ["lookup_order", "ask_user"]) for i in range(6)]
+        + [make_run(f"b{i}", ["lookup_order", "lookup_order", "ask_user"]) for i in range(3)]
+        + [make_run("c0", [])]
+    )
+    evals = [make_run(f"e{i}", ["lookup_order", "ask_user"]) for i in range(2)]
+
+    result = compute_coverage(prod, evals)
+
+    assert result.prod_runs == 10
+    assert result.eval_runs == 2
+    assert result.coverage == pytest.approx(0.6)
+    assert result.families == 3
+    assert result.covered_families == 1
+    assert [g.path for g in result.gaps] == ["lookup_order > lookup_order > ask_user", "(no tools)"]
+    assert [g.share for g in result.gaps] == pytest.approx([0.3, 0.1])
+    assert result.gaps[0].example_run_ids == ["b0", "b1", "b2"]
+    # Wilson score interval for 6/10
+    assert result.ci_low == pytest.approx(0.3127, abs=1e-4)
+    assert result.ci_high == pytest.approx(0.8318, abs=1e-4)
+    assert result.ci_method == "wilson"
+    assert result.method == "tool-ngram-bag(n=2)"
+    assert result.warnings == []
+
+
+def test_evals_equal_prod_is_full_coverage() -> None:
+    prod = [make_run(f"p{i}", ["a", "b"][: i % 3]) for i in range(30)]
+    evals = [make_run(f"e{i}", ["a", "b"][: i % 3]) for i in range(30)]
+
+    result = compute_coverage(prod, evals)
+
+    assert result.coverage == 1.0
+    assert result.gaps == []
+    # 30 of 30 covered still leaves real uncertainty: the interval must not collapse.
+    assert result.ci_high == pytest.approx(1.0)
+    assert result.ci_low == pytest.approx(0.8865, abs=1e-4)
+
+
+def test_small_sample_interval_is_wide() -> None:
+    result = compute_coverage([make_run("p0", ["a"])], [make_run("e0", ["a"])])
+
+    assert result.coverage == 1.0
+    assert result.ci_low < 0.25
+
+
+def test_ci_width_reasonable() -> None:
+    prod = [make_run(f"c{i}", ["covered"]) for i in range(580)] + [
+        make_run(f"u{i}", ["uncovered"]) for i in range(420)
+    ]
+    evals = [make_run("e0", ["covered"])]
+
+    result = compute_coverage(prod, evals)
+
+    assert result.coverage == pytest.approx(0.58)
+    # binomial SE ~ 0.0156, so a 95% interval is roughly 0.061 wide
+    assert 0.04 < result.ci_high - result.ci_low < 0.08
+
+
+def test_empty_prod_raises() -> None:
+    with pytest.raises(ValueError, match="no production runs"):
+        compute_coverage([], [make_run("e0", ["a"])])
+
+
+def test_warns_when_no_tool_spans_recognised() -> None:
+    # e.g. traces in a convention antumbra does not read: every run looks tool-less
+    prod = [make_run(f"p{i}", []) for i in range(5)]
+    evals = [make_run("e0", [])]
+
+    result = compute_coverage(prod, evals)
+
+    assert len(result.warnings) == 2
+    assert "production" in result.warnings[0]
+    assert "eval" in result.warnings[1]
+    assert "openinference.span.kind" in result.warnings[0]

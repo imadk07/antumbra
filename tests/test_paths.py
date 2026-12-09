@@ -1,0 +1,28 @@
+from helpers import make_run
+
+from antumbra.families import ngram_key
+from antumbra.paths import build_path, format_path
+
+
+def test_build_path_keeps_retries_and_skips_llm() -> None:
+    run = make_run("r1", ["lookup_order", "lookup_order", "ask_user"])
+
+    assert build_path(run) == ("lookup_order", "lookup_order", "ask_user")
+
+
+def test_ngram_key_detail_levels() -> None:
+    # bigrams see order and retries
+    assert ngram_key(("a", "b"), n=2) != ngram_key(("b", "a"), n=2)
+    assert ngram_key(("a", "a", "b"), n=2) != ngram_key(("a", "b"), n=2)
+    # unigrams see only which tools ran, how often
+    assert ngram_key(("a", "b"), n=1) == ngram_key(("b", "a"), n=1)
+    assert ngram_key(("a", "a", "b"), n=1) != ngram_key(("a", "b"), n=1)
+
+
+def test_empty_path() -> None:
+    run = make_run("r0", [])
+
+    assert build_path(run) == ()
+    assert format_path(()) == "(no tools)"
+    assert ngram_key(()) == ngram_key(())
+    assert ngram_key(()) != ngram_key(("a",))

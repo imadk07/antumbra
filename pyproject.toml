@@ -1,0 +1,74 @@
+[project]
+name = "antumbra"
+dynamic = ["version"]
+description = "Measure how much of what an AI agent does in production is covered by its eval suite."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{ name = "imadk07" }]
+keywords = ["llm", "agents", "evaluation", "opentelemetry", "coverage"]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Software Development :: Testing",
+]
+dependencies = [
+    "pydantic>=2.7",
+    "typer>=0.23",
+]
+
+[project.urls]
+Homepage = "https://github.com/imadk07/antumbra"
+Source = "https://github.com/imadk07/antumbra"
+Issues = "https://github.com/imadk07/antumbra/issues"
+Documentation = "https://github.com/imadk07/antumbra/blob/main/docs/spec.md"
+
+[project.scripts]
+antumbra = "antumbra.cli:app"
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "ruff>=0.6",
+    "pyright>=1.1.380",
+]
+
+[build-system]
+requires = ["hatchling>=1.26,<2"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "src/antumbra/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/antumbra"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/antumbra", "tests", "README.md", "LICENSE", "pyproject.toml"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+extend-exclude = ["docs"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.pyright]
+include = ["src", "tests", "scripts"]
+pythonVersion = "3.11"
+strict = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.uv]
+# Supply-chain cooldown: ignore package files uploaded in the last 7 days.
+# Set here (not only in user config) so CI resolves exactly like local machines.
+exclude-newer = "7 days"

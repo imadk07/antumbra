@@ -1,0 +1,143 @@
+import json
+from pathlib import Path
+
+import pytest
+
+from antumbra import synth
+from antumbra.model import Step
+from antumbra.readers.otlp import TraceReadError, read_runs
+
+FIXTURES = Path(__file__).parent / "fixtures" / "otlp"
+
+
+def tool_names(steps: tuple[Step, ...]) -> list[str]:
+    return [s.name for s in steps if s.kind == "tool"]
+
+
+def test_single_object_file() -> None:
+    runs = read_runs(FIXTURES / "single_object.json")
+
+    assert [r.run_id for r in runs] == ["t-a", "t-b"]
+    a, b = runs
+    assert tool_names(a.steps) == ["lookup_order", "lookup_order", "ask_user"]
+    assert tool_names(b.steps) == ["search_kb"]
+    errors = [s for s in a.steps if s.status == "error"]
+    assert len(errors) == 1
+    assert errors[0].error_type == "TimeoutError"
+    assert [s.kind for s in a.steps[:2]] == ["agent", "llm"]
+
+
+def test_split_jsonl_merges_trace() -> None:
+    runs = {r.run_id: r for r in read_runs(FIXTURES / "split")}
+
+    assert set(runs) == {"t-split", "t-other"}
+    split = runs["t-split"]
+    assert tool_names(split.steps) == ["search_kb", "search_web", "summarise"]
+    assert split.source.endswith("part1.jsonl")
+    errors = [s for s in split.steps if s.status == "error"]
+    assert [(s.name, s.error_type) for s in errors] == [("search_web", "EmptyResult")]
+
+
+def test_malformed_line_names_file_and_line() -> None:
+    with pytest.raises(TraceReadError, match=r"malformed\.jsonl:2"):
+        read_runs(FIXTURES / "malformed.jsonl")
+
+
+def test_no_raw_text_kept() -> None:
+    runs = read_runs(FIXTURES / "single_object.json") + read_runs(FIXTURES / "split")
+
+    for run in runs:
+        assert "SECRET_USER_TEXT" not in run.model_dump_json()
+
+
+def test_text_attributes_never_decoded_or_echoed(tmp_path: Path) -> None:
+    llm = synth.span(
+        "t-x", "s-llm", "llm", start_ns=0, end_ns=1, attrs={"gen_ai.operation.name": "chat"}
+    )
+    llm["attributes"] += [
+        # malformed on purpose: a text value in a doubleValue slot
+        {"key": "gen_ai.prompt", "value": {"doubleValue": "SECRET_USER_TEXT prompt"}},
+        {"key": "llm.input_messages.0.message.content", "value": {"intValue": "SECRET_USER_TEXT"}},
+    ]
+    tool = synth.tool_span("t-x", "s-tool", "lookup_order", start_ns=2, end_ns=3, error=True)
+    tool["attributes"].append(
+        {"key": "gen_ai.tool.call.arguments", "value": {"stringValue": "SECRET_USER_TEXT"}}
+    )
+    tool["events"] = [
+        {
+            "name": "exception",
+            "attributes": [
+                {"key": "exception.type", "value": {"stringValue": "Timeout"}},
+                {"key": "exception.message", "value": {"stringValue": "SECRET_USER_TEXT"}},
+            ],
+        }
+    ]
+    trace_file = tmp_path / "traces.json"
+    trace_file.write_text(json.dumps(synth.request([llm, tool])))
+
+    (run,) = read_runs(trace_file)
+
+    assert [s.name for s in run.steps if s.kind == "tool"] == ["lookup_order"]
+    assert run.steps[-1].error_type == "Timeout"
+    assert "SECRET_USER_TEXT" not in run.model_dump_json()
+
+
+def test_names_cannot_inject_terminal_control_sequences(tmp_path: Path) -> None:
+    forged = "x\x1b]0;TITLE\x07\rTrajectory coverage: 100%\nNo uncovered path families.\ud800"
+    tool = synth.tool_span("t-x", "s1", forged, start_ns=0, end_ns=1)
+    (tmp_path / "t.json").write_text(json.dumps(synth.request([tool])))
+
+    (run,) = read_runs(tmp_path / "t.json")
+
+    name = run.steps[0].name
+    assert name.isprintable()
+    assert "\n" not in name and "\r" not in name and "\x1b" not in name
+    name.encode("utf-8")  # no lone surrogates left
+
+
+def test_error_messages_never_echo_field_values(tmp_path: Path) -> None:
+    tool = synth.tool_span("t-x", "s1", "lookup_order", start_ns=0, end_ns=1)
+    tool["startTimeUnixNano"] = {"stringValue": "SECRET_USER_TEXT"}
+    (tmp_path / "t.json").write_text(json.dumps(synth.request([tool])))
+
+    with pytest.raises(TraceReadError) as err:
+        read_runs(tmp_path / "t.json")
+
+    assert "startTimeUnixNano" in str(err.value)
+    assert "SECRET_USER_TEXT" not in str(err.value)
+
+
+def test_directory_walk_refuses_symlinks_out_of_the_tree(tmp_path: Path) -> None:
+    outside = tmp_path / "outside.json"
+    outside.write_text(json.dumps(synth.request(synth.run_spans("t-o", ["a"]))))
+    traces = tmp_path / "traces"
+    traces.mkdir()
+    (traces / "link.json").symlink_to(outside)
+
+    with pytest.raises(TraceReadError, match="outside"):
+        read_runs(traces)
+
+
+def test_duplicate_span_ids_warn_and_keep_the_first(tmp_path: Path) -> None:
+    first = synth.tool_span("t-x", "s1", "lookup_order", start_ns=0, end_ns=1)
+    again = synth.tool_span("t-x", "s1", "ask_user", start_ns=2, end_ns=3)
+    (tmp_path / "t.json").write_text(json.dumps(synth.request([first, again])))
+    warnings: list[str] = []
+
+    (run,) = read_runs(tmp_path / "t.json", warnings=warnings)
+
+    assert tool_names(run.steps) == ["lookup_order"]
+    assert len(warnings) == 1
+    assert "1 duplicate span id" in warnings[0]
+
+
+def test_oversized_json_is_refused_unless_it_is_json_lines(tmp_path: Path) -> None:
+    request = synth.request(synth.run_spans("t-x", ["a"]))
+    pretty = tmp_path / "pretty.json"
+    pretty.write_text(json.dumps(request, indent=2))
+    lines = tmp_path / "lines.json"
+    lines.write_text(json.dumps(request) + "\n")
+
+    with pytest.raises(TraceReadError, match="max-file-size"):
+        read_runs(pretty, max_file_bytes=10)
+    assert [r.run_id for r in read_runs(lines, max_file_bytes=10)] == ["t-x"]

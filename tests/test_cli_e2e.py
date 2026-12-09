@@ -1,0 +1,79 @@
+import json
+from pathlib import Path
+
+from typer.testing import CliRunner
+
+from antumbra import synth
+from antumbra.cli import app
+from antumbra.coverage import CoverageResult
+
+FIXTURES = Path(__file__).parent / "fixtures"
+DEMO = FIXTURES / "demo"
+runner = CliRunner()
+
+
+def analyze(*extra: str, prod: Path = DEMO / "prod", evals: Path = DEMO / "evals"):
+    return runner.invoke(app, ["analyze", "--prod", str(prod), "--evals", str(evals), *extra])
+
+
+def test_analyze_demo_fixtures() -> None:
+    result = analyze()
+
+    assert result.exit_code == 0, result.output
+    lines = result.output.splitlines()
+    assert lines[0] == "Production runs: 200    Eval runs: 10"
+    assert lines[1] == "Path families found: 8"
+    # 72 of 200 runs fall in the 3 families the evals leave out: 27 + 26 + 19.
+    assert lines[2] == "Trajectory coverage: 64% (95% CI 57 to 70%)"
+    assert lines[4:7] == [
+        "  1. 14%  lookup_order > lookup_order > ask_user",
+        "  2. 13%  search_kb > search_web > summarise",
+        "  3. 10%  search_kb > search_kb > search_web > summarise",
+    ]
+    assert lines[-1].endswith("Uncovered means unchecked, not broken.")
+
+    as_json = analyze("--json")
+    assert as_json.exit_code == 0
+    parsed = CoverageResult.model_validate_json(as_json.output)
+    assert parsed.coverage == 0.64
+    assert [g.prod_runs for g in parsed.gaps] == [27, 26, 19]
+
+    for output in (result.output, as_json.output):
+        assert "SECRET_USER_TEXT" not in output
+    assert result.stderr == ""
+
+
+def test_analyze_warns_on_stderr_when_no_tools_recognised(tmp_path: Path) -> None:
+    # A tool span in a convention antumbra does not read (Traceloop/OpenLLMetry).
+    span = synth.span(
+        "t1", "s1", "lookup_order.tool", start_ns=0, end_ns=1, attrs={"traceloop.span.kind": "tool"}
+    )
+    (tmp_path / "t.json").write_text(json.dumps(synth.request([span])))
+
+    result = analyze(prod=tmp_path, evals=tmp_path)
+
+    assert result.exit_code == 0
+    assert "warning: No tool or retriever spans found in production traces" in result.stderr
+
+
+def test_analyze_bad_input_exits_2() -> None:
+    missing = analyze(prod=Path("/nonexistent/traces"))
+    assert missing.exit_code == 2
+    assert "/nonexistent/traces" in missing.stderr
+
+    malformed = analyze(prod=FIXTURES / "otlp" / "malformed.jsonl")
+    assert malformed.exit_code == 2
+    assert "malformed.jsonl:2" in malformed.stderr
+
+
+def test_crash_prints_no_trace_content(tmp_path: Path) -> None:
+    good = json.dumps(synth.request(synth.run_spans("t1", ["lookup_order"])))
+    deep = "[" * 100_000 + "]" * 100_000
+    (tmp_path / "t.jsonl").write_text(good + "\n" + deep + "\n")
+
+    result = analyze(prod=tmp_path, evals=tmp_path)
+
+    assert result.exit_code == 2
+    assert "t.jsonl:2" in result.stderr
+    assert "SECRET_USER_TEXT" not in result.stderr
+    assert "Traceback" not in result.stderr
