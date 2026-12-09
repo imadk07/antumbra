@@ -60,7 +60,14 @@ DEFAULT_MAX_FILE_BYTES = 512 * 1024 * 1024
 
 
 class TraceReadError(Exception):
-    """A trace file could not be read. The message names the file."""
+    """A trace file could not be read. The message names the file.
+
+    The message is cleaned here, so a file name or id in it can never carry a
+    control sequence to the terminal, whichever code path raised it.
+    """
+
+    def __init__(self, message: str) -> None:
+        super().__init__(_clean(message))
 
 
 def read_runs(
@@ -88,12 +95,12 @@ def read_runs(
                     steps[step.span_id] = step
     if duplicates and warnings is not None:
         warnings.append(
-            f"{path}: {duplicates} duplicate span id{'s' if duplicates != 1 else ''} "
+            f"{_clean(str(path))}: {duplicates} duplicate span id{'s' if duplicates != 1 else ''} "
             "within a trace; kept the first span seen for each."
         )
     runs = [
         Run(
-            run_id=trace_id,
+            run_id=_clean(trace_id),
             source=source,
             steps=tuple(sorted(steps.values(), key=lambda s: (s.start_ns, s.end_ns, s.span_id))),
         )
@@ -104,9 +111,14 @@ def read_runs(
 
 def safe_name(value: str) -> str:
     """A name that is safe to print: no control sequences, valid UTF-8, bounded length."""
-    value = value.encode("utf-8", "replace").decode("utf-8")
-    value = _UNSAFE_CHARS.sub("?", value)
+    value = _clean(value)
     return value if len(value) <= MAX_NAME_LEN else value[:MAX_NAME_LEN] + "..."
+
+
+def _clean(value: str) -> str:
+    """Valid UTF-8 with control, zero-width and bidi characters replaced by ``?``."""
+    value = value.encode("utf-8", "replace").decode("utf-8")
+    return _UNSAFE_CHARS.sub("?", value)
 
 
 def _trace_files(path: Path) -> list[Path]:
@@ -148,13 +160,21 @@ def _parse_json(text: str, where: str) -> object:
         raise TraceReadError(f"{where}: invalid JSON value") from None
 
 
-def _iter_lines(file: Path) -> Iterator[JsonObj]:
-    """Stream a JSON Lines file, one request per line, without holding the file in memory."""
+def _iter_lines(file: Path, max_line_bytes: int) -> Iterator[JsonObj]:
+    """Stream a JSON Lines file, one request per line, without holding the file in memory.
+
+    A line longer than ``max_line_bytes`` (counted in characters) is refused
+    rather than read whole.
+    """
     try:
         with file.open(encoding="utf-8") as handle:
-            for lineno, line in enumerate(handle, start=1):
+            lineno = 0
+            while line := handle.readline(max_line_bytes + 1):
+                lineno += 1
+                where = f"{file}:{lineno}"
+                if len(line) > max_line_bytes:
+                    raise TraceReadError(f"{where}: line longer than --max-file-size")
                 if line.strip():
-                    where = f"{file}:{lineno}"
                     yield _as_request(_parse_json(line, where), where)
     except UnicodeDecodeError:
         raise TraceReadError(f"{file}: not valid UTF-8") from None
@@ -164,7 +184,7 @@ def _iter_lines(file: Path) -> Iterator[JsonObj]:
 
 def _iter_requests(file: Path, max_file_bytes: int) -> Iterator[JsonObj]:
     if file.suffix == ".jsonl":
-        yield from _iter_lines(file)
+        yield from _iter_lines(file, max_file_bytes)
         return
     try:
         size = file.stat().st_size
@@ -174,7 +194,7 @@ def _iter_requests(file: Path, max_file_bytes: int) -> Iterator[JsonObj]:
         # Too big to hold whole: accept it only as JSON Lines, which streams.
         yielded = False
         try:
-            for request in _iter_lines(file):
+            for request in _iter_lines(file, max_file_bytes):
                 yielded = True
                 yield request
         except TraceReadError:
@@ -197,7 +217,7 @@ def _iter_requests(file: Path, max_file_bytes: int) -> Iterator[JsonObj]:
         whole = _parse_json(text, str(file))
     except TraceReadError:
         del text
-        yield from _iter_lines(file)
+        yield from _iter_lines(file, max_file_bytes)
         return
     yield _as_request(whole, str(file))
 

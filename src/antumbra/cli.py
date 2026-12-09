@@ -61,7 +61,7 @@ def analyze(
         int,
         typer.Option(
             min=1,
-            help="Largest .json file (MiB) read whole. Larger ones must be JSON Lines.",
+            help="Largest .json file (MiB) read whole, and longest JSON Lines line.",
         ),
     ] = DEFAULT_MAX_FILE_BYTES // MIB,
 ) -> None:
