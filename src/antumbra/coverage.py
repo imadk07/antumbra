@@ -119,7 +119,11 @@ def compute_coverage(
     warnings: list[str] = []
     if not prod_has_tools:
         warnings.append(_no_tools_warning("production"))
-    if evals and not any(eval_paths):
+    if not evals:
+        warnings.append(
+            "No eval runs found, so nothing counts as covered. Check the eval traces path."
+        )
+    elif not any(eval_paths):
         warnings.append(_no_tools_warning("eval"))
 
     gaps = sorted(

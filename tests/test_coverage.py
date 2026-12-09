@@ -79,3 +79,10 @@ def test_warns_when_no_tool_spans_recognised() -> None:
     assert "production" in result.warnings[0]
     assert "eval" in result.warnings[1]
     assert "openinference.span.kind" in result.warnings[0]
+
+
+def test_no_eval_runs_warns_instead_of_silently_reporting_zero() -> None:
+    result = compute_coverage([make_run("p1", ["a"])], [])
+
+    assert result.coverage == 0
+    assert any("No eval runs" in w for w in result.warnings)
