@@ -4,7 +4,9 @@ All notable changes to Antumbra are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
-The first public release, planned as `v0.1.0`.
+## [0.1.0] - 2026-12-10
+
+The first public release.
 
 ### Added
 
@@ -40,4 +42,5 @@ The first public release, planned as `v0.1.0`.
 
 - Only trace structure is read. Attribute values such as prompts, messages and tool arguments are never stored or printed, and names are sanitised for the terminal and escaped in Markdown.
 
-[Unreleased]: https://github.com/imadk07/antumbra/commits/main
+[Unreleased]: https://github.com/imadk07/antumbra/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/imadk07/antumbra/releases/tag/v0.1.0
