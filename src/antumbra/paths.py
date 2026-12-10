@@ -22,6 +22,10 @@ class ToolNames:
     ignore: tuple[str, ...] = ()
     rename: tuple[tuple[str, str], ...] = ()
 
+    def rules(self) -> list[str]:
+        """The rules as text, recorded in results so a baseline can be matched."""
+        return [f"ignore {g}" for g in self.ignore] + [f"rename {g}={n}" for g, n in self.rename]
+
     def apply(self, name: str) -> str | None:
         if any(fnmatchcase(name, glob) for glob in self.ignore):
             return None

@@ -69,6 +69,7 @@ class CoverageResult(BaseModel):
     ci_method: str = "wilson"
     ngram_n: int
     method: str
+    tool_rules: list[str] = []
     gaps: list[Gap]
     uncovered_family_ids: list[str] = []
     eval_only: list[EvalOnlyFamily] = []
@@ -138,9 +139,11 @@ def compute_coverage(
     families: dict[FamilyKey, _Family] = {}
     covered_runs = 0
     prod_has_tools = False
+    prod_has_tool_spans = False
     for run in prod:
         path = build_path(run, tool_names)
         prod_has_tools = prod_has_tools or bool(path)
+        prod_has_tool_spans = prod_has_tool_spans or bool(build_path(run))
         key = ngram_key(path, ngram_n)
         covered_runs += key in eval_keys
         families.setdefault(key, _Family()).add(run, path)
@@ -149,7 +152,11 @@ def compute_coverage(
     ci_low, ci_high = wilson_interval(covered_runs, n)
 
     warnings: list[str] = []
-    if not prod_has_tools:
+    if prod_has_tool_spans and not prod_has_tools:
+        warnings.append(
+            "--ignore-tool removed every production tool, so every run has the path (no tools)."
+        )
+    elif not prod_has_tools:
         warnings.append(_no_tools_warning("production"))
     if not evals:
         warnings.append(
@@ -185,6 +192,7 @@ def compute_coverage(
         ci_high=ci_high,
         ngram_n=ngram_n,
         method=method_name(ngram_n),
+        tool_rules=tool_names.rules() if tool_names is not None else [],
         gaps=gaps[:top],
         uncovered_family_ids=sorted(g.family_id for g in gaps),
         eval_only=sorted(

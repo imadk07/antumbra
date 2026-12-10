@@ -21,3 +21,4 @@ Run all four before saying a change is done. The Stop hook runs pytest and pyrig
 
 - OTLP/JSON encodes `intValue` and the `*TimeUnixNano` fields as strings. `status.code` can be an int (2) or the enum string `"STATUS_CODE_ERROR"`.
 - Collector file-exporter output is JSON Lines (one request per line), even when the file is named `.json`.
+- The GitHub Action installs from `.github/action-requirements.txt`, a hashed export of `uv.lock`. After any lockfile change (including Dependabot PRs), regenerate it: `uv export --frozen --no-dev --no-emit-project --no-header --format requirements-txt -o .github/action-requirements.txt`. CI fails until it matches.

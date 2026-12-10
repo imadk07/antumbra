@@ -53,14 +53,18 @@ outputs:
 runs:
   using: composite
   steps:
-    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+    # update-environment: false keeps the caller's own Python on PATH for later steps.
+    - id: python
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
       with:
         python-version: "3.13"
+        update-environment: false
     - id: run
       shell: bash
       # Inputs reach the script only as environment variables, never as ${{ }} in the
       # script text, so an input value cannot inject shell commands.
       env:
+        PYTHON: ${{ steps.python.outputs.python-path }}
         IN_PROD: ${{ inputs.prod }}
         IN_EVALS: ${{ inputs.evals }}
         IN_TRACES: ${{ inputs.traces }}
@@ -74,10 +78,14 @@ runs:
         IN_TRACE_URL: ${{ inputs.trace-url }}
       run: |
         set -euo pipefail
-        python -m venv "$RUNNER_TEMP/antumbra-venv"
-        "$RUNNER_TEMP/antumbra-venv/bin/python" -m pip install --quiet --disable-pip-version-check "$GITHUB_ACTION_PATH"
+        venv="$RUNNER_TEMP/antumbra-venv"
+        "$PYTHON" -m venv "$venv"
+        # Dependencies exactly as locked in uv.lock, checked against their hashes.
+        "$venv/bin/python" -m pip install --quiet --disable-pip-version-check --require-hashes \
+          --only-binary :all: -r "$GITHUB_ACTION_PATH/.github/action-requirements.txt"
+        antumbra() { PYTHONPATH="$GITHUB_ACTION_PATH/src" "$venv/bin/python" -m antumbra "$@"; }
         result="$RUNNER_TEMP/antumbra-result.json"
-        if [ -n "$IN_MIN_COVERAGE" ] || [ -n "$IN_BASELINE" ]; then
+        if [ -n "$IN_MIN_COVERAGE$IN_BASELINE$IN_MAX_NEW_GAP" ]; then
           args=(check --max-drop "$IN_MAX_DROP")
           [ -z "$IN_MIN_COVERAGE" ] || args+=(--min-coverage "$IN_MIN_COVERAGE")
           [ -z "$IN_BASELINE" ] || args+=(--baseline "$IN_BASELINE")
@@ -93,12 +101,12 @@ runs:
         [ -z "$IN_TRACE_URL" ] || args+=(--trace-url "$IN_TRACE_URL")
         report="$RUNNER_TEMP/antumbra-report.md"
         status=0
-        "$RUNNER_TEMP/antumbra-venv/bin/antumbra" "${args[@]}" >"$report" || status=$?
+        antumbra "${args[@]}" >"$report" || status=$?
         cat "$report" >>"$GITHUB_STEP_SUMMARY"
         if [ "$status" -ne 0 ] && [ "$status" -ne 1 ]; then
           exit "$status"
         fi
-        coverage="$("$RUNNER_TEMP/antumbra-venv/bin/python" -c 'import json, sys; print(json.load(open(sys.argv[1]))["coverage"])' "$result")"
+        coverage="$("$venv/bin/python" -c 'import json, sys; print(json.load(open(sys.argv[1]))["coverage"])' "$result")"
         {
           echo "coverage=$coverage"
           echo "passed=$([ "$status" -eq 0 ] && echo true || echo false)"

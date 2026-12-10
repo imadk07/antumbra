@@ -42,6 +42,8 @@ jobs:
         run: uv run pytest
       - name: Build
         run: uv build
+      - name: Action requirements match uv.lock
+        run: uv export --frozen --no-dev --no-emit-project --no-header --format requirements-txt | diff - .github/action-requirements.txt
       - name: Dogfood on fixture traces
         run: uv run antumbra analyze --prod tests/fixtures/demo/prod --evals tests/fixtures/demo/evals
 

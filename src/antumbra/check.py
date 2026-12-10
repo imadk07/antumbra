@@ -12,6 +12,16 @@ from antumbra.coverage import CoverageResult
 _EPS = 1e-9
 
 
+def check_settings(
+    min_coverage: float | None, has_baseline: bool, max_new_gap: float | None
+) -> None:
+    """ValueError for a combination of settings that cannot be checked."""
+    if max_new_gap is not None and not has_baseline:
+        raise ValueError("--max-new-gap needs --baseline")
+    if min_coverage is None and not has_baseline:
+        raise ValueError("give --min-coverage, --baseline, or both")
+
+
 class CheckOutcome(BaseModel):
     passed: bool
     failures: list[str]
@@ -27,10 +37,7 @@ def run_check(
     max_new_gap: float | None = None,
 ) -> CheckOutcome:
     """Check ``result``. ``result.gaps`` must hold every gap, not only the top ones."""
-    if min_coverage is None and baseline is None:
-        raise ValueError("give --min-coverage, --baseline, or both")
-    if max_new_gap is not None and baseline is None:
-        raise ValueError("--max-new-gap needs --baseline")
+    check_settings(min_coverage, baseline is not None, max_new_gap)
     failures: list[str] = []
     if min_coverage is not None and result.coverage < min_coverage - _EPS:
         failures.append(f"Coverage {result.coverage:.1%} is below the minimum {min_coverage:.1%}.")
@@ -39,6 +46,11 @@ def run_check(
             raise ValueError(
                 f"--baseline was made with {baseline.method}, this run uses {result.method}; "
                 "use the same --ngram"
+            )
+        if baseline.tool_rules != result.tool_rules:
+            raise ValueError(
+                "--baseline was made with different --ignore-tool or --rename-tool rules; "
+                "use the same ones, so families can be matched"
             )
         drop = baseline.coverage - result.coverage
         if drop > max_drop + _EPS:
