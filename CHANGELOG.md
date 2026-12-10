@@ -18,6 +18,10 @@ The first public release, planned as `v0.1.0`.
 - Text, JSON and Markdown output, `--save` for baselines, and `--trace-url` links into tracing tools.
 - A GitHub Action that writes the report to the job summary, and a typed Python API.
 
+### Fixed during field tests
+
+- When no tool call is recognised in production traces, the report now says coverage was not measured, and `check` fails, instead of showing 100% (found on Codex's own telemetry, which has no tool-call spans).
+
 ### Security
 
 - Only trace structure is read. Attribute values such as prompts, messages and tool arguments are never stored or printed, and names are sanitised for the terminal and escaped in Markdown.

@@ -43,6 +43,11 @@ def run_check(
     """Check ``result``. ``result.gaps`` must hold every gap, not only the top ones."""
     check_settings(min_coverage, baseline is not None, max_new_gap, min_common_coverage)
     failures: list[str] = []
+    if not result.measured:
+        failures.append(
+            "No production run has a recognised tool call, so coverage was not measured. "
+            "Check the trace conventions (see the warning)."
+        )
     if min_coverage is not None and result.coverage < min_coverage - _EPS:
         failures.append(f"Coverage {result.coverage:.1%} is below the minimum {min_coverage:.1%}.")
     if min_common_coverage is not None:

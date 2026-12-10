@@ -84,6 +84,7 @@ class CoverageResult(BaseModel):
     ngram_n: int
     method: str
     run_unit: str = "trace"
+    measured: bool = True
     tool_rules: list[str] = []
     common: CommonCoverage | None = None
     unseen_estimate: float | None = None
@@ -252,6 +253,7 @@ def compute_coverage(
         ngram_n=ngram_n,
         method=method_name(ngram_n, outcomes=outcomes, collapse_repeats=collapse_repeats),
         tool_rules=tool_names.rules() if tool_names is not None else [],
+        measured=prod_has_tools,
         common=common,
         unseen_estimate=singletons / n,
         gaps=gaps[:top],

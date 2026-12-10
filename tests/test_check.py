@@ -66,3 +66,12 @@ def test_baseline_with_other_tool_rules_is_refused() -> None:
 
     with pytest.raises(ValueError, match="--rename-tool"):
         run_check(compute_coverage(prod, EVALS), baseline=renamed)
+
+
+def test_unmeasured_coverage_fails_the_gate_instead_of_passing_at_100_percent() -> None:
+    result = compute_coverage([make_run("p0", [])], [make_run("e0", [])])
+
+    assert result.coverage == 1.0 and not result.measured
+    outcome = run_check(result, min_coverage=0.5)
+    assert not outcome.passed
+    assert "not measured" in outcome.failures[0]
