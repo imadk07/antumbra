@@ -127,7 +127,7 @@ print(render_summary(result))
 
 - **[Usage reference](https://github.com/imadk07/antumbra/blob/main/docs/usage.md)**: every command and option, exit codes, the Action, the Python API, and how to export traces.
 - **[Design spec](https://github.com/imadk07/antumbra/blob/main/docs/spec.md)**: the problem, prior art, the approaches considered, and the validation plan.
-- **Validation studies**: does low coverage predict failures? [Study 1](https://github.com/imadk07/antumbra/blob/main/docs/validation.md) and [study 2](https://github.com/imadk07/antumbra/blob/main/docs/validation-2.md), reported as they came out.
+- **Validation studies**: does low coverage predict failures? [Study 1](https://github.com/imadk07/antumbra/blob/main/docs/validation.md) and [study 2](https://github.com/imadk07/antumbra/blob/main/docs/validation-2.md), and [study 3](https://github.com/imadk07/antumbra/blob/main/docs/validation-3.md) on whether evals with checks that catch faults make coverage mean more (they did not, in a small study), reported as they came out.
 - **[Planted-gap benchmark](https://github.com/imadk07/antumbra/blob/main/docs/benchmark.md)**: does grouping recover known families, and how far do settings move the number? Judged against kill criteria set beforehand.
 - **[Changelog](https://github.com/imadk07/antumbra/blob/main/CHANGELOG.md)**
 

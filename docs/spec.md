@@ -138,6 +138,8 @@ Each one is checked in a pre-registered study and published whichever way it com
 2. **No link to missed regressions.** In two further pre-registered studies of an agent change, at least one on a real agent, the 95% confidence interval of the risk ratio (failure rate on paths uncovered before the change over the rate on covered paths) includes 1 in both. If met: drop "tests whether that predicts missed regressions" from the pitch.
 3. **The number depends on the settings more than on the evals.** On the planted-gap benchmark, the spread of coverage across the standard path settings exceeds 20 percentage points at 20% noise. If met: stop reporting a single headline number and report the range first.
 
+A third study ([validation-3.md](validation-3.md)) tested counting only evals whose checks catch injected faults: weak checks caught none, but "verified" coverage did not separate failures better than plain coverage.
+
 Kill criteria 1 and 3 were judged on the [planted-gap benchmark](benchmark.md): criterion 1 was met by v0.1's default settings (about half the planted families recovered at 20% noise), criterion 3 was not (8 points of spread). The claim it guards was dropped from the README, and `doctor` was changed afterwards to recommend the setting that recovers them.
 
 ## 10. Risks and open questions
