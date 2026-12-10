@@ -25,12 +25,14 @@ def test_analyze_demo_fixtures() -> None:
     assert lines[1] == "Path families found: 8 (5 covered by evals)"
     # 72 of 200 runs fall in the 3 families the evals leave out: 27 + 26 + 19.
     assert lines[2] == "Trajectory coverage: 64% (95% CI 57 to 70%)"
-    assert lines[4:7:2] + lines[8:9] == [
+    assert lines[3].startswith("Common paths coverage: 64% (95% CI 57 to 70%), 200 runs")
+    assert lines[4].startswith("Not yet seen: an estimated 0% of production runs")
+    assert lines[6:9:2] + lines[10:11] == [
         "  1. 14%  lookup_order > lookup_order > ask_user",
         "  2. 13%  search_kb > search_web > summarise",
         "  3. 10%  search_kb > search_kb > search_web > summarise",
     ]
-    assert lines[5].startswith("          27 runs, 27 with an error span. Examples: prod-")
+    assert lines[7].startswith("          27 runs, 27 with an error span. Examples: prod-")
     assert lines[-1].endswith("Uncovered means unchecked, not broken.")
 
     as_json = analyze("--format", "json")

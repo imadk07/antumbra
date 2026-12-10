@@ -11,7 +11,13 @@ The command line is the main interface. The same steps are available from Python
 __version__ = "0.0.1"
 
 from antumbra.check import CheckOutcome, run_check
-from antumbra.coverage import CoverageResult, EvalOnlyFamily, Gap, compute_coverage
+from antumbra.coverage import (
+    CommonCoverage,
+    CoverageResult,
+    EvalOnlyFamily,
+    Gap,
+    compute_coverage,
+)
 from antumbra.model import Run, Step
 from antumbra.paths import ToolNames
 from antumbra.readers.otlp import TraceReadError, read_runs, split_runs
@@ -20,6 +26,7 @@ from antumbra.report.terminal import render_summary
 
 __all__ = [
     "CheckOutcome",
+    "CommonCoverage",
     "CoverageResult",
     "EvalOnlyFamily",
     "Gap",

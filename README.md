@@ -35,6 +35,8 @@ This generates traces for a synthetic support agent whose evals leave out three 
 Production runs: 2,000    Eval runs: 40
 Path families found: 8 (5 covered by evals)
 Trajectory coverage: 68% (95% CI 66 to 70%)
+Common paths coverage: 68% (95% CI 66 to 70%), 2,000 runs in 8 families with 2+ runs and 1%+ of traffic
+Not yet seen: an estimated 0% of production runs follow paths this sample has not shown (Good-Turing)
 Biggest gaps (share of production traffic, 0 eval cases):
   1. 14%  lookup_order > lookup_order > ask_user
           289 runs, 289 with an error span. Examples: prod-00004, prod-00008
@@ -44,6 +46,8 @@ Biggest gaps (share of production traffic, 0 eval cases):
           165 runs, 165 with an error span. Examples: prod-00010, prod-00016
 Method: tool-ngram-bag(n=2) (baseline). Uncovered means unchecked, not broken.
 ```
+
+Real agents often produce a long tail of one-off paths, which pulls the overall number down. "Common paths coverage" counts only the families with at least two runs and `--min-share` (default 1%) of traffic, so you can see how well the frequent behaviour is tested. "Not yet seen" is the Good-Turing estimate of behaviour the sample has not shown at all: the share of runs whose path appeared exactly once. It is an estimate, not a measurement, and is unvalidated.
 
 The examples are trace ids: open them in your tracing tool to see what happened, or pass `--trace-url 'https://your-tracing-tool/trace/{run_id}'` to print links. If an eval family matches no production run, an "Eval-only families" section lists it.
 
@@ -71,7 +75,7 @@ Exit codes:
 ## Commands
 
 - `antumbra analyze`: the coverage report.
-- `antumbra check`: the same, then exit `1` if coverage is below `--min-coverage`, fell more than `--max-drop` (default 0.02) from a `--baseline` result, or, with `--max-new-gap SHARE`, if a family that was not uncovered in the baseline now is and holds more than that share of traffic. Coverage is compared as a point estimate; the confidence interval is in the report. A baseline must use the same `--ngram`, `--outcomes`, `--collapse-repeats`, `--ignore-tool` and `--rename-tool` settings, so families can be matched.
+- `antumbra check`: the same, then exit `1` if coverage is below `--min-coverage`, fell more than `--max-drop` (default 0.02) from a `--baseline` result, if common-path coverage is below `--min-common-coverage`, or, with `--max-new-gap SHARE`, if a family that was not uncovered in the baseline now is and holds more than that share of traffic. Coverage is compared as a point estimate; the confidence interval is in the report. A baseline must use the same `--ngram`, `--outcomes`, `--collapse-repeats`, `--ignore-tool` and `--rename-tool` settings, so families can be matched.
 - `antumbra suggest`: the eval cases to write next, as a Markdown checklist (or `--format json`): one per uncovered family, with its tool sequence, traffic share and example runs. When most of a family's runs had a failed step, it names the failing tools and says to inject that fault in the eval harness, since no input alone will reproduce it.
 
 ## Using it in CI
@@ -87,7 +91,7 @@ With the GitHub Action, the report goes to the job summary and the job fails whe
     min-coverage: "0.6"
 ```
 
-Inputs: `prod`, `evals`, `traces`, `eval-filter`, `min-coverage`, `baseline`, `max-drop`, `max-new-gap`, `ngram`, `outcomes`, `collapse-repeats`, `top`, `trace-url`. Outputs: `coverage`, `passed`, and `result-file`, a JSON result you can keep (for example as an artifact) and pass as `baseline` next time. Without `min-coverage` or `baseline` it only reports. The action installs antumbra's locked, hash-checked dependencies into its own virtual environment and leaves your job's Python unchanged.
+Inputs: `prod`, `evals`, `traces`, `eval-filter`, `min-coverage`, `min-common-coverage`, `min-share`, `baseline`, `max-drop`, `max-new-gap`, `ngram`, `outcomes`, `collapse-repeats`, `top`, `trace-url`. Outputs: `coverage`, `passed`, and `result-file`, a JSON result you can keep (for example as an artifact) and pass as `baseline` next time. Without `min-coverage`, `min-common-coverage` or `baseline` it only reports. The action installs antumbra's locked, hash-checked dependencies into its own virtual environment and leaves your job's Python unchanged.
 
 Anywhere else, run the CLI directly:
 

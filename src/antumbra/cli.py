@@ -13,7 +13,7 @@ from pydantic import ValidationError
 
 from antumbra import __version__
 from antumbra.check import CheckOutcome, check_settings, run_check
-from antumbra.coverage import CoverageResult, compute_coverage
+from antumbra.coverage import DEFAULT_MIN_SHARE, CoverageResult, compute_coverage
 from antumbra.model import Run
 from antumbra.paths import ToolNames
 from antumbra.readers.otlp import (
@@ -81,6 +81,14 @@ Outcomes = Annotated[
 CollapseRepeats = Annotated[
     bool,
     typer.Option(help="Merge consecutive identical steps, so 'search > search' is 'search'."),
+]
+MinShare = Annotated[
+    float,
+    typer.Option(
+        min=0.0,
+        max=1.0,
+        help="Common paths: families with 2+ runs and at least this share of traffic.",
+    ),
 ]
 Top = Annotated[int, typer.Option(min=1, help="Number of gaps to list.")]
 FormatOpt = Annotated[Format, typer.Option("--format", help="Output format.")]
@@ -198,6 +206,7 @@ def _analyze(
     tool_names: ToolNames,
     outcomes: bool,
     collapse_repeats: bool,
+    min_share: float = DEFAULT_MIN_SHARE,
 ) -> CoverageResult:
     warnings: list[str] = []
     template = check_template(trace_url) if trace_url is not None else None
@@ -210,6 +219,7 @@ def _analyze(
         tool_names=tool_names,
         outcomes=outcomes,
         collapse_repeats=collapse_repeats,
+        min_share=min_share,
     )
     if template is not None:
         result = with_trace_urls(result, template)
@@ -248,6 +258,7 @@ def analyze(
     ngram: Ngram = 2,
     outcomes: Outcomes = False,
     collapse_repeats: CollapseRepeats = False,
+    min_share: MinShare = DEFAULT_MIN_SHARE,
     top: Top = 10,
     output_format: FormatOpt = Format.text,
     save: Save = None,
@@ -268,6 +279,7 @@ def analyze(
             tool_names=_tool_names(ignore_tool, rename_tool),
             outcomes=outcomes,
             collapse_repeats=collapse_repeats,
+            min_share=min_share,
         )
     )
     _save(result, save)
@@ -298,6 +310,14 @@ def check(
         float,
         typer.Option(min=0.0, max=1.0, help="With --baseline: largest allowed fall in coverage."),
     ] = 0.02,
+    min_common_coverage: Annotated[
+        float | None,
+        typer.Option(
+            min=0.0,
+            max=1.0,
+            help="Fail if coverage of the common paths (see --min-share) is below this share.",
+        ),
+    ] = None,
     max_new_gap: Annotated[
         float | None,
         typer.Option(
@@ -310,6 +330,7 @@ def check(
     ngram: Ngram = 2,
     outcomes: Outcomes = False,
     collapse_repeats: CollapseRepeats = False,
+    min_share: MinShare = DEFAULT_MIN_SHARE,
     top: Top = 10,
     output_format: FormatOpt = Format.text,
     save: Save = None,
@@ -319,7 +340,9 @@ def check(
     rename_tool: RenameTool = None,
 ) -> None:
     """Like analyze, then exit 1 if coverage misses a threshold or fell from a baseline."""
-    _guard(lambda: check_settings(min_coverage, baseline is not None, max_new_gap))
+    _guard(
+        lambda: check_settings(min_coverage, baseline is not None, max_new_gap, min_common_coverage)
+    )
     base = _load_baseline(baseline) if baseline is not None else None
     inputs = Inputs(prod, evals, traces, eval_filter)
     full = _guard(
@@ -332,6 +355,7 @@ def check(
             tool_names=_tool_names(ignore_tool, rename_tool),
             outcomes=outcomes,
             collapse_repeats=collapse_repeats,
+            min_share=min_share,
         )
     )
     outcome = _guard(
@@ -341,6 +365,7 @@ def check(
             baseline=base,
             max_drop=max_drop,
             max_new_gap=max_new_gap,
+            min_common_coverage=min_common_coverage,
         )
     )
     result = full.model_copy(update={"gaps": full.gaps[:top]})

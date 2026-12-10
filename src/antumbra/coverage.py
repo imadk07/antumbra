@@ -26,6 +26,7 @@ from antumbra.model import Run
 from antumbra.paths import AbstractPath, ToolNames, build_path, format_path
 
 MAX_EXAMPLES = 3
+DEFAULT_MIN_SHARE = 0.01
 SCHEMA_VERSION = 1
 Z_95 = 1.959963984540054  # two-sided 95% normal quantile
 
@@ -57,6 +58,17 @@ class EvalOnlyFamily(BaseModel):
     eval_runs: int
 
 
+class CommonCoverage(BaseModel):
+    """Coverage of the families that carry real traffic: 2+ runs and at least ``min_share``."""
+
+    min_share: float
+    families: int
+    runs: int
+    coverage: float
+    ci_low: float
+    ci_high: float
+
+
 class CoverageResult(BaseModel):
     schema_version: int = SCHEMA_VERSION
     prod_runs: int
@@ -71,6 +83,8 @@ class CoverageResult(BaseModel):
     ngram_n: int
     method: str
     tool_rules: list[str] = []
+    common: CommonCoverage | None = None
+    unseen_estimate: float | None = None
     gaps: list[Gap]
     uncovered_family_ids: list[str] = []
     eval_only: list[EvalOnlyFamily] = []
@@ -140,7 +154,16 @@ def compute_coverage(
     tool_names: ToolNames | None = None,
     outcomes: bool = False,
     collapse_repeats: bool = False,
+    min_share: float = DEFAULT_MIN_SHARE,
 ) -> CoverageResult:
+    """Coverage of ``prod`` by ``evals``.
+
+    Besides the overall share it reports ``common``: coverage of the families with
+    at least two runs and ``min_share`` of traffic, so a long tail of one-off paths
+    does not hide how well the frequent behaviour is tested. ``unseen_estimate`` is
+    the Good-Turing estimate of the share of production runs whose family has not
+    appeared in the sample at all: families seen once, divided by runs.
+    """
     if not prod:
         raise ValueError("no production runs")
 
@@ -182,6 +205,22 @@ def compute_coverage(
     elif not any(eval_paths):
         warnings.append(_no_tools_warning("eval"))
 
+    common_keys = [k for k, f in families.items() if len(f.run_ids) >= max(2, min_share * n)]
+    common_runs = sum(len(families[k].run_ids) for k in common_keys)
+    common: CommonCoverage | None = None
+    if common_runs:
+        common_covered = sum(len(families[k].run_ids) for k in common_keys if k in eval_keys)
+        low, high = wilson_interval(common_covered, common_runs)
+        common = CommonCoverage(
+            min_share=min_share,
+            families=len(common_keys),
+            runs=common_runs,
+            coverage=common_covered / common_runs,
+            ci_low=low,
+            ci_high=high,
+        )
+    singletons = sum(1 for f in families.values() if len(f.run_ids) == 1)
+
     gaps = sorted(
         (
             Gap(
@@ -211,6 +250,8 @@ def compute_coverage(
         ngram_n=ngram_n,
         method=method_name(ngram_n, outcomes=outcomes, collapse_repeats=collapse_repeats),
         tool_rules=tool_names.rules() if tool_names is not None else [],
+        common=common,
+        unseen_estimate=singletons / n,
         gaps=gaps[:top],
         uncovered_family_ids=sorted(g.family_id for g in gaps),
         eval_only=sorted(

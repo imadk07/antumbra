@@ -13,13 +13,16 @@ _EPS = 1e-9
 
 
 def check_settings(
-    min_coverage: float | None, has_baseline: bool, max_new_gap: float | None
+    min_coverage: float | None,
+    has_baseline: bool,
+    max_new_gap: float | None,
+    min_common_coverage: float | None = None,
 ) -> None:
     """ValueError for a combination of settings that cannot be checked."""
     if max_new_gap is not None and not has_baseline:
         raise ValueError("--max-new-gap needs --baseline")
-    if min_coverage is None and not has_baseline:
-        raise ValueError("give --min-coverage, --baseline, or both")
+    if min_coverage is None and min_common_coverage is None and not has_baseline:
+        raise ValueError("give --min-coverage, --min-common-coverage or --baseline")
 
 
 class CheckOutcome(BaseModel):
@@ -35,12 +38,25 @@ def run_check(
     baseline: CoverageResult | None = None,
     max_drop: float = 0.02,
     max_new_gap: float | None = None,
+    min_common_coverage: float | None = None,
 ) -> CheckOutcome:
     """Check ``result``. ``result.gaps`` must hold every gap, not only the top ones."""
-    check_settings(min_coverage, baseline is not None, max_new_gap)
+    check_settings(min_coverage, baseline is not None, max_new_gap, min_common_coverage)
     failures: list[str] = []
     if min_coverage is not None and result.coverage < min_coverage - _EPS:
         failures.append(f"Coverage {result.coverage:.1%} is below the minimum {min_coverage:.1%}.")
+    if min_common_coverage is not None:
+        common = result.common
+        if common is None:
+            failures.append(
+                "No path family has 2+ runs and enough traffic, so common-path coverage "
+                "cannot be checked; collect more production runs."
+            )
+        elif common.coverage < min_common_coverage - _EPS:
+            failures.append(
+                f"Common-path coverage {common.coverage:.1%} is below the minimum "
+                f"{min_common_coverage:.1%}."
+            )
     if baseline is not None:
         if baseline.method != result.method:
             raise ValueError(
