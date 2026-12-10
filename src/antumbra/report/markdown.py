@@ -87,6 +87,11 @@ def _tail_lines(result: CoverageResult) -> list[str]:
             f"- Production outcomes: {result.failed_runs:,} of {result.labelled_runs:,} "
             f"labelled runs failed ({result.failed_runs / result.labelled_runs:.0%})."
         )
+    if k := result.failed_eval_runs:
+        lines.append(
+            f"- Eval outcomes: {k:,} of {result.eval_runs:,} eval runs failed and do not count "
+            "as coverage."
+        )
     if (r := result.settings_range) is not None and (mover := r.biggest(result.coverage)):
         lines.append(
             f"- Across path settings: {r.low:.0%} to {r.high:.0%} "
@@ -110,6 +115,11 @@ def _stability(gap: Gap) -> str:
     return f"{gap.stability:.0%}" + ("" if gap.stability >= STABLE else " (uncertain)")
 
 
+def _failing_evals(gap: Gap) -> str:
+    k = gap.failing_eval_runs
+    return f" (taken by {k:,} failing eval run{'s' if k != 1 else ''})" if k else ""
+
+
 def _gap_row(i: int, gap: Gap) -> str:
     ids = gap.example_run_ids[:MD_EXAMPLES]
     if gap.example_urls:
@@ -119,7 +129,7 @@ def _gap_row(i: int, gap: Gap) -> str:
     else:
         examples = ", ".join(escape(r) for r in ids)
     return (
-        f"| {i} | {gap.share:.0%} | {escape(gap.path)} | {gap.prod_runs:,} "
+        f"| {i} | {gap.share:.0%} | {escape(gap.path)}{_failing_evals(gap)} | {gap.prod_runs:,} "
         f"| {gap.runs_with_errors:,} | {_stability(gap)} | {examples} |"
     )
 

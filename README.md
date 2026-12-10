@@ -33,7 +33,7 @@ Antumbra reads the OpenTelemetry traces you already have, reduces every run to i
 - **The gaps, ranked.** The largest uncovered path families, how many of their runs had errors, and example trace ids or links into your tracing tool.
 - **A to-do list of evals.** `antumbra suggest` turns gaps into eval cases to write, and flags gaps that need fault injection rather than a new input.
 - **Settings you can trust.** Every report shows how far coverage moves under other path settings, marks gaps that only made the list by chance, and `antumbra doctor` recommends settings for your traces, with the measurement behind each one.
-- **Beyond covered or not.** Give it the outcomes you already record (`--outcome 'feedback.score<0.5'` or a labels file) and it lists covered paths that still fail in production, plus busy paths covered by a single eval case. No LLM judge, no trace text.
+- **Beyond covered or not.** Give it the outcomes you already record (`--outcome 'feedback.score<0.5'` or a labels file) and it lists covered paths that still fail in production, plus busy paths covered by a single eval case. Give it your eval results too (`--eval-outcome` or `--eval-labels`) and a failing eval run no longer counts as coverage. No LLM judge, no trace text.
 - **A CI gate.** Fail on a minimum coverage, a drop against a saved baseline, or a new gap above a traffic share. Markdown output for job summaries and PR comments.
 - **Vendor neutral.** Plain OTLP/JSON with the OpenInference, OpenTelemetry GenAI or Traceloop/OpenLLMetry conventions, from any OpenTelemetry pipeline, for example the Collector's file exporter. Works alongside Langfuse, Phoenix or Braintrust rather than instead of them.
 - **Private by design.** Only structure is read. Prompts, messages and tool arguments are never stored or printed.
@@ -133,7 +133,7 @@ Antumbra is pre-alpha. The [two validation studies](https://github.com/imadk07/a
 
 - Tool calls are recognised in the OpenInference, OpenTelemetry GenAI and Traceloop/OpenLLMetry conventions only.
 - A run is one trace, or one session with `--group-by session`. Parallel tool calls are ordered by start time, and sub-agent calls are flattened.
-- Coverage is necessary, not sufficient: an eval that takes the right path but checks nothing, or never tries the input that breaks it, still counts as covering it. In the first validation study, the most common failure sat in a covered family. In the second, a failing eval run made a path that always failed in production count as covered: Antumbra does not yet read eval outcomes.
+- Coverage is necessary, not sufficient: an eval that takes the right path but checks nothing, or never tries the input that breaks it, still counts as covering it. In the first validation study, the most common failure sat in a covered family. In the second, a failing eval run made a path that always failed in production count as covered; give Antumbra your eval outcomes so failing eval runs do not count.
 
 The roadmap is in the [design spec](https://github.com/imadk07/antumbra/blob/main/docs/spec.md).
 

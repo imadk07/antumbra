@@ -55,6 +55,7 @@ class Gap(BaseModel):
     failing_tools: list[str] = []
     labelled_runs: int = 0
     failed_runs: int = 0
+    failing_eval_runs: int = 0
     stability: float | None = None
     example_run_ids: list[str]
     example_urls: list[str] = []
@@ -137,6 +138,7 @@ class CoverageResult(BaseModel):
     settings_range: SettingsRange | None = None
     labelled_runs: int = 0
     failed_runs: int = 0
+    failed_eval_runs: int = 0
     thin_share: float = DEFAULT_THIN_SHARE
     min_cases: int = DEFAULT_MIN_CASES
     thin: list[CoveredFamily] = []
@@ -197,8 +199,9 @@ class _Family:
 def _merge_near_paths(
     families: dict[FamilyKey, _Family],
     eval_families: dict[FamilyKey, _Family],
+    failing_eval_families: dict[FamilyKey, _Family],
     max_edits: int,
-) -> tuple[dict[FamilyKey, _Family], dict[FamilyKey, _Family]]:
+) -> tuple[dict[FamilyKey, _Family], dict[FamilyKey, _Family], dict[FamilyKey, _Family]]:
     """Merge families whose paths differ by at most ``max_edits`` steps.
 
     Production families are taken largest first; each joins the first (largest)
@@ -234,11 +237,15 @@ def _merge_near_paths(
             merged[key] = _Family()
             leader = key
         merged[leader].merge(family)
-    merged_evals: dict[FamilyKey, _Family] = {}
-    for key, family in sorted(eval_families.items(), key=order):
-        leader = leader_for(family.representative()) or key
-        merged_evals.setdefault(leader, _Family()).merge(family)
-    return merged, merged_evals
+
+    def join(evals: dict[FamilyKey, _Family]) -> dict[FamilyKey, _Family]:
+        joined: dict[FamilyKey, _Family] = {}
+        for key, family in sorted(evals.items(), key=order):
+            leader = leader_for(family.representative()) or key
+            joined.setdefault(leader, _Family()).merge(family)
+        return joined
+
+    return merged, join(eval_families), join(failing_eval_families)
 
 
 def _failed_steps(path: AbstractPath) -> AbstractPath:
@@ -269,6 +276,7 @@ def _no_tools_warning(which: str) -> str:
 class _Groups:
     families: dict[FamilyKey, _Family]
     eval_families: dict[FamilyKey, _Family]
+    failing_eval_families: dict[FamilyKey, _Family]
     eval_paths: list[AbstractPath]
     prod_has_tools: bool
     prod_has_tool_spans: bool
@@ -288,15 +296,21 @@ def _group(
     collapse_repeats: bool,
     max_edits: int,
 ) -> _Groups:
-    """Production and eval runs grouped into path families."""
+    """Production and eval runs grouped into path families.
+
+    Eval runs marked failed (``Run.failed``) go into ``failing_eval_families``
+    and do not count as covering a path.
+    """
 
     def path_of(run: Run) -> AbstractPath:
         return build_path(run, tool_names, outcomes=outcomes, collapse_repeats=collapse_repeats)
 
     eval_paths = [path_of(r) for r in evals]
     eval_families: dict[FamilyKey, _Family] = {}
+    failing_eval_families: dict[FamilyKey, _Family] = {}
     for run, path in zip(evals, eval_paths, strict=True):
-        eval_families.setdefault(ngram_key(path, ngram_n), _Family()).add(run, path)
+        target = failing_eval_families if run.failed else eval_families
+        target.setdefault(ngram_key(path, ngram_n), _Family()).add(run, path)
     families: dict[FamilyKey, _Family] = {}
     prod_has_tools = prod_has_tool_spans = False
     for run in prod:
@@ -305,8 +319,17 @@ def _group(
         prod_has_tool_spans = prod_has_tool_spans or bool(build_path(run))
         families.setdefault(ngram_key(path, ngram_n), _Family()).add(run, path, tool_names)
     if max_edits > 0:
-        families, eval_families = _merge_near_paths(families, eval_families, max_edits)
-    return _Groups(families, eval_families, eval_paths, prod_has_tools, prod_has_tool_spans)
+        families, eval_families, failing_eval_families = _merge_near_paths(
+            families, eval_families, failing_eval_families, max_edits
+        )
+    return _Groups(
+        families,
+        eval_families,
+        failing_eval_families,
+        eval_paths,
+        prod_has_tools,
+        prod_has_tool_spans,
+    )
 
 
 class RunFamily(BaseModel):
@@ -518,6 +541,10 @@ def compute_coverage(
     one eval case may not try the inputs that matter. ``covered_failing``: when
     production runs carry outcomes (``Run.failed``), covered families whose
     failure rate is above the overall rate even at the low end of its 95% CI.
+
+    Eval runs marked failed (``Run.failed``) do not count as coverage: an eval
+    that takes a path and fails has not shown the path works. Each gap counts
+    the failing eval runs that took it in ``failing_eval_runs``.
     """
     if not prod:
         raise ValueError("no production runs")
@@ -552,6 +579,10 @@ def compute_coverage(
         )
     elif not any(eval_paths):
         warnings.append(_no_tools_warning("eval"))
+    failing_evals = groups.failing_eval_families
+    failed_evals = sum(len(f.run_ids) for f in failing_evals.values())
+    if evals and failed_evals == len(evals):
+        warnings.append("Every eval run failed, so nothing counts as covered.")
 
     common_keys = [k for k, f in families.items() if len(f.run_ids) >= max(2, min_share * n)]
     common_runs = sum(len(families[k].run_ids) for k in common_keys)
@@ -594,6 +625,7 @@ def compute_coverage(
                 failing_tools=family.most_failing_tools(),
                 labelled_runs=family.labelled,
                 failed_runs=len(family.failed_run_ids),
+                failing_eval_runs=len(failing_evals[key].run_ids) if key in failing_evals else 0,
                 example_run_ids=family.run_ids[:MAX_EXAMPLES],
             )
             for key, family in families.items()
@@ -628,6 +660,7 @@ def compute_coverage(
         settings_range=spread,
         labelled_runs=labelled,
         failed_runs=failed,
+        failed_eval_runs=failed_evals,
         thin_share=thin_share,
         min_cases=min_cases,
         thin=thin,

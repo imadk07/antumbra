@@ -191,3 +191,27 @@ def test_covered_paths_that_fail_in_production_and_thin_coverage_are_flagged() -
     # Thin: 5%+ of traffic and fewer than 3 eval runs. lookup has three, so it is not thin.
     assert [f.path for f in result.thin] == ["track"]
     assert [(g.path, g.failed_runs) for g in result.gaps] == [("refund", 1)]
+
+
+def test_failing_eval_runs_do_not_count_as_coverage_even_after_merging() -> None:
+    prod = [make_run(f"a{i}", ["search", "answer"]) for i in range(4)] + [
+        make_run(f"b{i}", ["lookup"]) for i in range(2)
+    ]
+    passing = make_run("e-pass", ["lookup"])
+    failing = make_run("e-fail", ["search", "answer"]).model_copy(update={"failed": True})
+
+    result = compute_coverage(prod, [passing, failing])
+    merged = compute_coverage(prod, [passing, failing], max_edits=1)
+
+    assert result.coverage == pytest.approx(2 / 6)
+    assert result.failed_eval_runs == 1
+    assert [(g.path, g.failing_eval_runs) for g in result.gaps] == [("search > answer", 1)]
+    assert {r.run_id: r.covered for r in run_families(prod, [passing, failing])}["a0"] is False
+    # A near path merged with the failing eval's path still finds it.
+    near = compute_coverage(
+        prod, [make_run("e", ["search"]).model_copy(update={"failed": True})], max_edits=1
+    )
+    assert near.gaps[0].failing_eval_runs == 1 and near.coverage == 0.0
+    assert merged.coverage == pytest.approx(2 / 6)
+    everything_failed = compute_coverage(prod, [failing])
+    assert "Every eval run failed" in " ".join(everything_failed.warnings)

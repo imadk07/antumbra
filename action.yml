@@ -56,6 +56,12 @@ inputs:
   labels:
     description: Which production runs failed, from a JSON Lines file of {"run_id", "failed"}.
     default: ""
+  eval-outcome:
+    description: Which eval runs failed, from a span attribute, e.g. "eval.passed=false". Failed eval runs do not count as coverage.
+    default: ""
+  eval-labels:
+    description: Which eval runs failed, from a JSON Lines file of {"run_id", "failed"}. Failed eval runs do not count as coverage.
+    default: ""
   thin-share:
     description: Thinly covered families carry at least this share of traffic...
     default: "0.05"
@@ -112,6 +118,8 @@ runs:
         IN_MAX_EDITS: ${{ inputs.max-edits }}
         IN_OUTCOME: ${{ inputs.outcome }}
         IN_LABELS: ${{ inputs.labels }}
+        IN_EVAL_OUTCOME: ${{ inputs.eval-outcome }}
+        IN_EVAL_LABELS: ${{ inputs.eval-labels }}
         IN_THIN_SHARE: ${{ inputs.thin-share }}
         IN_MIN_CASES: ${{ inputs.min-cases }}
         IN_TOP: ${{ inputs.top }}
@@ -143,6 +151,8 @@ runs:
         [ -z "$IN_TRACE_URL" ] || args+=(--trace-url "$IN_TRACE_URL")
         [ -z "$IN_OUTCOME" ] || args+=(--outcome "$IN_OUTCOME")
         [ -z "$IN_LABELS" ] || args+=(--labels "$IN_LABELS")
+        [ -z "$IN_EVAL_OUTCOME" ] || args+=(--eval-outcome "$IN_EVAL_OUTCOME")
+        [ -z "$IN_EVAL_LABELS" ] || args+=(--eval-labels "$IN_EVAL_LABELS")
         args+=(--thin-share "$IN_THIN_SHARE" --min-cases "$IN_MIN_CASES")
         [ "$IN_OUTCOMES" != "true" ] || args+=(--outcomes)
         [ "$IN_COLLAPSE_REPEATS" != "true" ] || args+=(--collapse-repeats)

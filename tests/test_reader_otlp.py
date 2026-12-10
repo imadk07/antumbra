@@ -306,3 +306,29 @@ def test_outcome_attribute_marks_failed_runs_and_keeps_no_value(tmp_path: Path) 
     assert by_flag == {"low": None, "high": None, "text": None, "none": None, "flag": True}
     with pytest.raises(ValueError, match="true or false with = or !="):
         parse_outcome("escalated<true")
+
+
+def test_split_runs_gives_eval_runs_their_own_outcome_rule(tmp_path: Path) -> None:
+    def run(trace: str, attrs: dict[str, synth.AttrValue]) -> dict[str, object]:
+        return synth.span(trace, f"{trace}-s", "agent", start_ns=0, end_ns=1, attrs=attrs)
+
+    spans = [
+        run("p-bad", {"feedback.score": 0.1, "eval.passed": False}),
+        run("e-bad", {"run.kind": "eval", "eval.passed": False, "feedback.score": 0.1}),
+        run("e-good", {"run.kind": "eval", "eval.passed": True}),
+    ]
+    (tmp_path / "t.json").write_text(json.dumps(synth.request(spans)))
+
+    prod, evals = split_runs(
+        tmp_path,
+        ("run.kind", "eval"),
+        outcome=parse_outcome("feedback.score<0.5"),
+        eval_outcome=parse_outcome("eval.passed=false"),
+    )
+
+    assert {r.run_id: r.failed for r in prod} == {"p-bad": True}
+    assert {r.run_id: r.failed for r in evals} == {"e-bad": True, "e-good": False}
+    _, unrated = split_runs(
+        tmp_path, ("run.kind", "eval"), outcome=parse_outcome("feedback.score<0.5")
+    )
+    assert all(r.failed is None for r in unrated)

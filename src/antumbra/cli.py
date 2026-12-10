@@ -133,6 +133,22 @@ Labels = Annotated[
         '"failed": true}. Wins over --outcome.'
     ),
 ]
+EvalOutcomeOpt = Annotated[
+    str | None,
+    typer.Option(
+        "--eval-outcome",
+        help="Which eval runs failed, from a span attribute your eval harness records, in "
+        "the same form as --outcome, e.g. 'eval.passed=false'. Failed eval runs do not "
+        "count as coverage.",
+    ),
+]
+EvalLabels = Annotated[
+    Path | None,
+    typer.Option(
+        help='Which eval runs failed, from a JSON Lines file: {"run_id": ..., "failed": true}. '
+        "Failed eval runs do not count as coverage. Wins over --eval-outcome."
+    ),
+]
 ThinShare = Annotated[
     float,
     typer.Option(
@@ -216,9 +232,11 @@ class Inputs:
     group_by: GroupBy = GroupBy.trace
     outcome: str | None = None
     labels: Path | None = None
+    eval_outcome: str | None = None
+    eval_labels: Path | None = None
 
     def read(self, limit: int, warnings: list[str]) -> tuple[list[Run], list[Run]]:
-        """(production runs, eval runs), with production outcomes from --outcome and --labels."""
+        """(production runs, eval runs), each with outcomes from its own options."""
         prod, evals = self._read(limit, warnings)
         if self.labels is not None:
             prod = apply_labels(prod, read_labels(self.labels), warnings)
@@ -227,10 +245,18 @@ class Inputs:
                 "No production run has an outcome from --outcome or --labels, so failure "
                 "rates are not reported."
             )
+        if self.eval_labels is not None:
+            evals = apply_labels(evals, read_labels(self.eval_labels), warnings)
+        if (self.eval_outcome or self.eval_labels) and not any(r.failed is not None for r in evals):
+            warnings.append(
+                "No eval run has an outcome from --eval-outcome or --eval-labels, so every "
+                "eval run counts as coverage."
+            )
         return prod, evals
 
     def _read(self, limit: int, warnings: list[str]) -> tuple[list[Run], list[Run]]:
         rule = parse_outcome(self.outcome) if self.outcome is not None else None
+        eval_rule = parse_outcome(self.eval_outcome) if self.eval_outcome is not None else None
         if self.traces is not None:
             if self.prod is not None or self.evals is not None:
                 raise ValueError("give either --traces or --prod and --evals, not both")
@@ -246,6 +272,7 @@ class Inputs:
                 warnings=warnings,
                 by_session=self.group_by is GroupBy.session,
                 outcome=rule,
+                eval_outcome=eval_rule,
             )
         if self.eval_filter is not None:
             raise ValueError("--eval-filter only works with --traces")
@@ -262,7 +289,13 @@ class Inputs:
                 by_session=by_session,
                 outcome=rule,
             ),
-            read_runs(self.evals, max_file_bytes=limit, warnings=warnings, by_session=by_session),
+            read_runs(
+                self.evals,
+                max_file_bytes=limit,
+                warnings=warnings,
+                by_session=by_session,
+                outcome=eval_rule,
+            ),
         )
 
 
@@ -353,6 +386,8 @@ def analyze(
     group_by: GroupByOpt = GroupBy.trace,
     outcome: OutcomeOpt = None,
     labels: Labels = None,
+    eval_outcome: EvalOutcomeOpt = None,
+    eval_labels: EvalLabels = None,
     ngram: Ngram = 2,
     outcomes: Outcomes = False,
     collapse_repeats: CollapseRepeats = False,
@@ -369,7 +404,9 @@ def analyze(
     rename_tool: RenameTool = None,
 ) -> None:
     """Compare production trajectories against eval trajectories and report coverage."""
-    inputs = Inputs(prod, evals, traces, eval_filter, group_by, outcome, labels)
+    inputs = Inputs(
+        prod, evals, traces, eval_filter, group_by, outcome, labels, eval_outcome, eval_labels
+    )
     result = _guard(
         lambda: _analyze(
             inputs,
@@ -405,6 +442,8 @@ def check(
     group_by: GroupByOpt = GroupBy.trace,
     outcome: OutcomeOpt = None,
     labels: Labels = None,
+    eval_outcome: EvalOutcomeOpt = None,
+    eval_labels: EvalLabels = None,
     min_coverage: Annotated[
         float | None,
         typer.Option(min=0.0, max=1.0, help="Fail if coverage is below this share, e.g. 0.6."),
@@ -454,7 +493,9 @@ def check(
         lambda: check_settings(min_coverage, baseline is not None, max_new_gap, min_common_coverage)
     )
     base = _load_baseline(baseline) if baseline is not None else None
-    inputs = Inputs(prod, evals, traces, eval_filter, group_by, outcome, labels)
+    inputs = Inputs(
+        prod, evals, traces, eval_filter, group_by, outcome, labels, eval_outcome, eval_labels
+    )
     full = _guard(
         lambda: _analyze(
             inputs,
@@ -510,6 +551,8 @@ def suggest(
     group_by: GroupByOpt = GroupBy.trace,
     outcome: OutcomeOpt = None,
     labels: Labels = None,
+    eval_outcome: EvalOutcomeOpt = None,
+    eval_labels: EvalLabels = None,
     ngram: Ngram = 2,
     outcomes: Outcomes = False,
     collapse_repeats: CollapseRepeats = False,
@@ -526,7 +569,9 @@ def suggest(
     rename_tool: RenameTool = None,
 ) -> None:
     """List the eval cases to write next: one per uncovered family, largest first."""
-    inputs = Inputs(prod, evals, traces, eval_filter, group_by, outcome, labels)
+    inputs = Inputs(
+        prod, evals, traces, eval_filter, group_by, outcome, labels, eval_outcome, eval_labels
+    )
     result = _guard(
         lambda: _analyze(
             inputs,
@@ -557,6 +602,8 @@ def doctor(
     traces: Traces = None,
     eval_filter: EvalFilter = None,
     group_by: GroupByOpt = GroupBy.trace,
+    eval_outcome: EvalOutcomeOpt = None,
+    eval_labels: EvalLabels = None,
     output_format: Annotated[
         Format, typer.Option("--format", help="text (also for markdown) or json.")
     ] = Format.text,
@@ -565,7 +612,15 @@ def doctor(
     rename_tool: RenameTool = None,
 ) -> None:
     """What was recognised in the traces, and the path settings that suit them, with reasons."""
-    inputs = Inputs(prod, evals, traces, eval_filter, group_by)
+    inputs = Inputs(
+        prod,
+        evals,
+        traces,
+        eval_filter,
+        group_by,
+        eval_outcome=eval_outcome,
+        eval_labels=eval_labels,
+    )
     warnings: list[str] = []
 
     def run() -> str:

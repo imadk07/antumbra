@@ -34,6 +34,8 @@ def _gap_details(gap: Gap) -> list[str]:
     facts = f"{gap.prod_runs:,} runs, {gap.runs_with_errors:,} with an error span."
     if gap.labelled_runs:
         facts += f" {gap.failed_runs:,} of {gap.labelled_runs:,} labelled runs failed."
+    if k := gap.failing_eval_runs:
+        facts += f" Taken by {k:,} failing eval run{'s' if k != 1 else ''}."
     if gap.stability is not None and gap.stability < STABLE:
         facts += f" Place in this list uncertain: kept in {gap.stability:.0%} of resamples."
     if gap.example_urls:
@@ -72,6 +74,11 @@ def _tail_lines(result: CoverageResult) -> list[str]:
         lines.append(
             f"Production outcomes: {result.failed_runs:,} of {result.labelled_runs:,} labelled "
             f"runs failed ({result.failed_runs / result.labelled_runs:.0%})"
+        )
+    if k := result.failed_eval_runs:
+        lines.append(
+            f"Eval outcomes: {k:,} of {result.eval_runs:,} eval runs failed and do not count "
+            "as coverage"
         )
     if (r := result.settings_range) is not None and (mover := r.biggest(result.coverage)):
         lines.append(

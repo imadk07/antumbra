@@ -54,6 +54,7 @@ Coverage says whether an eval takes a path, not whether it tries the inputs that
 | --- | --- |
 | `--outcome RULE` | Which production runs failed, from a span attribute you already record, such as user feedback, a score from your eval platform or an escalation flag: `KEY<NUMBER`, `KEY<=NUMBER`, `KEY>NUMBER`, `KEY>=NUMBER`, `KEY=NUMBER`, `KEY!=NUMBER`, `KEY=true` or `KEY=false`. Examples: `'feedback.score<0.5'`, `'escalated=true'`. A run fails when any of its spans matches; a run with no span carrying the attribute as a number or boolean is unlabelled. String values are never read, and only pass or fail is kept. |
 | `--labels FILE` | Which production runs failed, from JSON Lines: `{"run_id": "<trace id>", "failed": true}`. Wins over `--outcome`. Ids that match no run are counted in a warning. |
+| `--eval-outcome RULE`, `--eval-labels FILE` | Which eval runs failed, in the same forms as `--outcome` and `--labels`, e.g. `'eval.passed=false'`. A failed eval run does not count as coverage: it took the path but did not show the path works. With `--traces`, eval runs take their outcome only from these options, never from `--outcome`. Also accepted by `doctor`. |
 | `--thin-share SHARE`, `--min-cases N` | Defaults `0.05` and `3`. A covered family is *thinly covered* when it carries at least `SHARE` of traffic and has fewer than `N` eval runs. Repeated runs of one eval case count separately. |
 
 ### Output
@@ -96,6 +97,7 @@ Biggest gaps (share of production traffic, 0 eval cases):
 - **Across path settings**: coverage recomputed with one path setting changed at a time (`--ngram` 1, 2 and 3, `--outcomes` on or off, `--collapse-repeats` on or off, `--max-edits` 0 or 1), and the change that moves it most. A wide range means the headline number depends on how paths are defined; pick the setting that matches what you mean by "the same behaviour" before gating on it. A spread over 15 points also prints a warning. In JSON: `settings_range`.
 - **Biggest gaps**: uncovered families, largest first, with how many of their runs had an error span and example run ids (trace ids) to open in your tracing tool. Each gap is resampled 200 times (a seeded Poisson bootstrap of production runs): when it stays in the top `--top` in fewer than 80% of resamples, the report says its place in the list is uncertain, so a small gap that only made the list by chance is not mistaken for a priority. In JSON: `stability`.
 - **Production outcomes** (with `--outcome` or `--labels`): how many labelled production runs failed. Each gap also shows its failed runs.
+- **Eval outcomes** (with `--eval-outcome` or `--eval-labels`): how many eval runs failed and so do not count as coverage. A gap that a failing eval run took says so, and `suggest` says to fix the agent or that eval before writing another case. In JSON: `failed_eval_runs`, and `failing_eval_runs` on each gap.
 - **Covered but failing in production** (with outcomes): covered families whose failure rate is above the overall rate even at the low end of its 95% Wilson interval. The eval takes the path but probably does not try the inputs that fail; the failed runs are listed first. In JSON: `covered_failing`.
 - **Thinly covered**: covered families with `--thin-share` of traffic and fewer than `--min-cases` eval runs. In JSON: `thin`.
 - **Eval-only families**: eval paths that no production run takes, listed when present.
@@ -141,6 +143,7 @@ The action runs `check` (or `analyze` when no gate is set), writes the Markdown 
 | `max-edits` | `0` | Merge families within this many steps of each other. |
 | `outcome` | | Which production runs failed, from a span attribute, e.g. `feedback.score<0.5`. |
 | `labels` | | Which production runs failed, from a JSON Lines file. |
+| `eval-outcome`, `eval-labels` | | Which eval runs failed, the same way; failed eval runs do not count as coverage. |
 | `thin-share`, `min-cases` | `0.05`, `3` | When a covered family counts as thinly covered. |
 | `top` | `10` | Number of gaps listed. |
 | `trace-url` | | Link template containing `{run_id}`. |

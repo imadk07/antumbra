@@ -127,13 +127,15 @@ def split_runs(
     warnings: list[str] | None = None,
     by_session: bool = False,
     outcome: OutcomeRule | None = None,
+    eval_outcome: OutcomeRule | None = None,
 ) -> tuple[list[Run], list[Run]]:
     """Read ``path`` and split it into (production, eval) runs.
 
     A run is an eval run when any of its spans, or a span's resource, has the
     attribute ``match = (key, value)``. Attribute values are compared, never kept.
+    Production runs take ``failed`` from ``outcome``, eval runs from ``eval_outcome``.
     """
-    runs, matched = _read(path, max_file_bytes, warnings, match, by_session, outcome)
+    runs, matched = _read(path, max_file_bytes, warnings, match, by_session, outcome, eval_outcome)
     evals = [r for r in runs if r.run_id in matched]
     return [r for r in runs if r.run_id not in matched], evals
 
@@ -145,9 +147,11 @@ def _read(
     match: AttrMatch | None,
     by_session: bool = False,
     outcome: OutcomeRule | None = None,
+    eval_outcome: OutcomeRule | None = None,
 ) -> tuple[list[Run], set[str]]:
     grouped: dict[str, tuple[str, dict[str, Step]]] = {}
     failed: dict[str, bool] = {}  # trace id -> any span failed, for traces with the attribute
+    eval_failed: dict[str, bool] = {}  # the same under ``eval_outcome``
     matched: set[str] = set()
     session_of: dict[str, str] = {}
     duplicates = 0
@@ -160,8 +164,9 @@ def _read(
                     session = _session_run_id(raw)
                     if session is not None:
                         session_of[trace_id] = session
-                if outcome is not None and (verdict := _outcome(raw, outcome)) is not None:
-                    failed[trace_id] = failed.get(trace_id, False) or verdict
+                for rule, verdicts in ((outcome, failed), (eval_outcome, eval_failed)):
+                    if rule is not None and (verdict := _outcome(raw, rule)) is not None:
+                        verdicts[trace_id] = verdicts.get(trace_id, False) or verdict
                 if resource_match or (match is not None and _has_attr(raw, match)):
                     matched.add(_clean(trace_id))
                 _, steps = grouped.setdefault(trace_id, (source, {}))
@@ -178,11 +183,13 @@ def _read(
     units: dict[str, tuple[str, list[Step]]] = {}
     unit_matched: set[str] = set()
     unit_failed: dict[str, bool] = {}
+    unit_eval_failed: dict[str, bool] = {}
     for trace_id, (source, steps) in grouped.items():
         unit = session_of.get(trace_id) or _clean(trace_id)
         units.setdefault(unit, (source, []))[1].extend(steps.values())
-        if trace_id in failed:
-            unit_failed[unit] = unit_failed.get(unit, False) or failed[trace_id]
+        for verdicts, unit_verdicts in ((failed, unit_failed), (eval_failed, unit_eval_failed)):
+            if trace_id in verdicts:
+                unit_verdicts[unit] = unit_verdicts.get(unit, False) or verdicts[trace_id]
         if _clean(trace_id) in matched:
             unit_matched.add(unit)
     runs = [
@@ -190,7 +197,7 @@ def _read(
             run_id=unit,
             source=source,
             steps=tuple(sorted(steps, key=lambda s: (s.start_ns, s.end_ns, s.span_id))),
-            failed=unit_failed.get(unit),
+            failed=(unit_eval_failed if unit in unit_matched else unit_failed).get(unit),
         )
         for unit, (source, steps) in units.items()
     ]

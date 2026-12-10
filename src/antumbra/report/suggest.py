@@ -28,6 +28,7 @@ class SuggestedCase(BaseModel):
     eval_runs: int = 0
     labelled_runs: int = 0
     failed_runs: int = 0
+    failing_eval_runs: int = 0
     example_run_ids: list[str]
     example_urls: list[str]
 
@@ -66,6 +67,7 @@ def suggested_cases(result: CoverageResult) -> list[SuggestedCase]:
             needs_fault_injection=_failure_driven(gap.runs_with_errors, gap.prod_runs),
             labelled_runs=gap.labelled_runs,
             failed_runs=gap.failed_runs,
+            failing_eval_runs=gap.failing_eval_runs,
             example_run_ids=gap.example_run_ids,
             example_urls=gap.example_urls,
         )
@@ -140,6 +142,12 @@ def render_suggestions(result: CoverageResult) -> str:
                 f"- [ ] **{case.share:.0%} of production runs** ({case.prod_runs:,} runs, "
                 f"{case.runs_with_errors:,} with an error span{failed}): {_tools(case)}"
             )
+            if k := case.failing_eval_runs:
+                lines.append(
+                    f"  - An eval already takes this path and fails ({k:,} "
+                    f"run{'s' if k != 1 else ''}): fix the agent or that eval before writing "
+                    "another case."
+                )
             if case.needs_fault_injection:
                 tools = ", ".join(escape(t) for t in case.failing_tools) or "a step"
                 target = "that tool" if len(case.failing_tools) <= 1 else "those tools"

@@ -11,6 +11,7 @@ The first public release, planned as `v0.1.0`.
 - `antumbra analyze`: traffic-weighted trajectory coverage with a 95% Wilson interval, the biggest uncovered path families with error counts and example runs, and eval-only families.
 - `antumbra check`: a CI gate on minimum coverage, common-path coverage, a drop against a saved baseline, or a new gap above a traffic share.
 - Production outcomes from `--outcome` (a numeric or boolean span attribute) or `--labels` (a JSON Lines file); only pass or fail is kept. With them, the report lists covered paths that fail in production more than average, and gaps show their failed runs.
+- Eval outcomes from `--eval-outcome` or `--eval-labels`: a failed eval run does not count as coverage, and a gap that a failing eval run took says so. With `--traces`, eval runs no longer take their outcome from `--outcome`.
 - Thinly covered families: covered paths with 5%+ of traffic and fewer than 3 eval runs (`--thin-share`, `--min-cases`). `suggest` now lists failing, uncovered and thin paths, each JSON item with a `kind`.
 - `antumbra doctor`: what was recognised in the traces and the path settings that suit them, each with the measurement behind it.
 - `antumbra suggest`: a checklist of eval cases to write, one per uncovered family; failure-driven gaps name the failing tools and recommend fault injection.

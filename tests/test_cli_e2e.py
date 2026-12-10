@@ -174,3 +174,22 @@ def test_labels_file_sets_outcomes_and_warns_about_unknown_run_ids(tmp_path: Pat
     refused = analyze("--labels", str(bad))
     assert refused.exit_code == 2 and "bad.jsonl:1" in refused.stderr
     assert "SECRET_USER_TEXT" not in refused.output
+
+
+def test_eval_labels_take_failing_eval_runs_out_of_coverage(tmp_path: Path) -> None:
+    labels = tmp_path / "eval-labels.jsonl"
+    labels.write_text(
+        '{"run_id": "eval-004", "failed": true}\n{"run_id": "eval-009", "failed": true}\n'
+    )
+
+    before = CoverageResult.model_validate_json(analyze("--format", "json").stdout)
+    result = analyze("--eval-labels", str(labels), "--format", "json")
+    text = analyze("--eval-labels", str(labels))
+
+    assert result.exit_code == 0, result.output
+    after = CoverageResult.model_validate_json(result.stdout)
+    assert after.failed_eval_runs == 2 and after.coverage < before.coverage
+    (gap,) = [g for g in after.gaps if g.failing_eval_runs]
+    assert gap.tools == ["lookup_order", "escalate"] and gap.failing_eval_runs == 2
+    assert "Eval outcomes: 2 of 10 eval runs failed" in text.stdout
+    assert "Taken by 2 failing eval runs." in text.stdout
