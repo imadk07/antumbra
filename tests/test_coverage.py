@@ -215,3 +215,29 @@ def test_failing_eval_runs_do_not_count_as_coverage_even_after_merging() -> None
     assert merged.coverage == pytest.approx(2 / 6)
     everything_failed = compute_coverage(prod, [failing])
     assert "Every eval run failed" in " ".join(everything_failed.warnings)
+
+
+def test_risky_paths_get_their_own_coverage_and_always_make_the_gap_list() -> None:
+    # Harmless traffic hides one uncovered refund path at 2% of traffic.
+    prod = (
+        [make_run(f"faq{i}", ["search_kb"]) for i in range(85)]
+        + [make_run(f"ord{i}", ["lookup_order"]) for i in range(8)]
+        + [make_run(f"esc{i}", ["escalate"]) for i in range(5)]
+        + [
+            make_run(f"ref{i}", ["lookup_order", "issue_refund"], failed=frozenset({1}))
+            for i in range(2)
+        ]
+    )
+    evals = [make_run("e0", ["search_kb"]), make_run("e1", ["lookup_order"])]
+
+    result = compute_coverage(prod, evals, top=1, outcomes=True, risky_tools=["*refund*"])
+
+    assert result.coverage == pytest.approx(0.93)
+    assert result.risky is not None
+    assert (result.risky.runs, result.risky.coverage, result.risky.uncovered_families) == (2, 0, 1)
+    # top=1 lists only the larger escalate gap; the risky gap is listed regardless,
+    # and the error mark on issue_refund does not stop the glob from matching.
+    assert [(g.path, g.risky) for g in result.gaps] == [
+        ("escalate", False),
+        ("lookup_order > issue_refund (error)", True),
+    ]

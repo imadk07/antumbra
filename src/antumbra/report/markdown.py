@@ -77,6 +77,13 @@ def _tail_lines(result: CoverageResult) -> list[str]:
             f"{c.min_share:.0%}+ of traffic): **{c.coverage:.0%}** covered "
             f"({result.ci_level:.0%} CI {c.ci_low:.0%} to {c.ci_high:.0%})."
         )
+    if (r := result.risky) is not None:
+        lines.append(
+            f"- Risky paths ({r.runs:,} runs, {r.share:.0%} of traffic, calling "
+            f"{', '.join(escape(g) for g in r.globs)}): **{r.coverage:.0%}** covered "
+            f"({result.ci_level:.0%} CI {r.ci_low:.0%} to {r.ci_high:.0%}); "
+            f"{r.uncovered_families:,} of {r.families:,} families uncovered."
+        )
     if result.unseen_estimate is not None:
         lines.append(
             f"- Not yet seen: an estimated {result.unseen_estimate:.0%} of production runs "
@@ -117,7 +124,8 @@ def _stability(gap: Gap) -> str:
 
 def _failing_evals(gap: Gap) -> str:
     k = gap.failing_eval_runs
-    return f" (taken by {k:,} failing eval run{'s' if k != 1 else ''})" if k else ""
+    risky = " (risky tool)" if gap.risky else ""
+    return risky + (f" (taken by {k:,} failing eval run{'s' if k != 1 else ''})" if k else "")
 
 
 def _gap_row(i: int, gap: Gap) -> str:

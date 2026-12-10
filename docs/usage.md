@@ -42,6 +42,7 @@ All four take the same inputs; `doctor` takes `--ignore-tool` and `--rename-tool
 | `--max-edits N` | Default `0`. Merge families whose paths differ by at most `N` inserted or deleted steps (a different tool in the same place counts as two), so near-identical paths stop splitting the long tail. Families are taken largest first; each joins the largest group whose leading path is within `N` edits, or leads a new group. Only leaders are compared, so near matches cannot chain. With `--outcomes`, paths whose failed steps differ are never merged. |
 | `--ignore-tool GLOB` | Leave out matching tools, e.g. `debug_*`. Repeatable. |
 | `--rename-tool GLOB=NAME` | Rename matching tools, e.g. `search_v*=search`. Repeatable; the first matching rule wins. |
+| `--risky-tool GLOB` | Tools whose mistakes cost most, e.g. `'refund*'` or `'delete_*'`. Repeatable. The report adds coverage of the runs that call one, next to traffic-weighted coverage, and always lists their gaps however rare; `suggest` puts them first. Matched against tool names after `--rename-tool`. Not taken by `doctor`. |
 | `--min-share SHARE` | Default `0.01`. Common paths are families with 2+ runs and at least this share of traffic (`analyze` and `check`). |
 
 Path detail can move the coverage number a lot. Every report shows how far (the *Across path settings* line), and warns when the spread is over 15 points.
@@ -72,10 +73,11 @@ Coverage says whether an eval takes a path, not whether it tries the inputs that
 | --- | --- |
 | `--min-coverage SHARE` | Coverage is below this share. |
 | `--min-common-coverage SHARE` | Coverage of the common paths is below this share, or no family is common enough to measure. |
+| `--min-risky-coverage SHARE` | Coverage of the runs that call a `--risky-tool` is below this share, or no run calls one. Needs `--risky-tool`. |
 | `--baseline FILE --max-drop SHARE` | Coverage fell more than `SHARE` (default 0.02) since a result saved with `--save`. |
 | `--baseline FILE --max-new-gap SHARE` | A family that was not a gap in the baseline now is, and holds more than `SHARE` of traffic. |
 
-Give at least one of `--min-coverage`, `--min-common-coverage` or `--baseline`. Coverage is compared as a point estimate; the confidence interval is in the report, so a reviewer can judge whether a small change is noise. A baseline must use the same `--group-by`, `--ngram`, `--outcomes`, `--collapse-repeats`, `--max-edits`, `--ignore-tool` and `--rename-tool` settings, so families can be matched; `check` refuses one that does not.
+Give at least one of `--min-coverage`, `--min-common-coverage`, `--min-risky-coverage` or `--baseline`. Coverage is compared as a point estimate; the confidence interval is in the report, so a reviewer can judge whether a small change is noise. A baseline must use the same `--group-by`, `--ngram`, `--outcomes`, `--collapse-repeats`, `--max-edits`, `--ignore-tool` and `--rename-tool` settings, so families can be matched; `check` refuses one that does not.
 
 ## Reading the report
 
@@ -97,6 +99,7 @@ Biggest gaps (share of production traffic, 0 eval cases):
 - **Across path settings**: coverage recomputed with one path setting changed at a time (`--ngram` 1, 2 and 3, `--outcomes` on or off, `--collapse-repeats` on or off, `--max-edits` 0 or 1), and the change that moves it most. A wide range means the headline number depends on how paths are defined; pick the setting that matches what you mean by "the same behaviour" before gating on it. A spread over 15 points also prints a warning. In JSON: `settings_range`.
 - **Biggest gaps**: uncovered families, largest first, with how many of their runs had an error span and example run ids (trace ids) to open in your tracing tool. Each gap is resampled 200 times (a seeded Poisson bootstrap of production runs): when it stays in the top `--top` in fewer than 80% of resamples, the report says its place in the list is uncertain, so a small gap that only made the list by chance is not mistaken for a priority. In JSON: `stability`.
 - **Production outcomes** (with `--outcome` or `--labels`): how many labelled production runs failed. Each gap also shows its failed runs.
+- **Risky paths coverage** (with `--risky-tool`): coverage of the production runs that call a risky tool, with its interval, the share of traffic they carry and how many of their families are uncovered. Each gap says whether it calls one. In JSON: `risky`, and `risky` on each gap.
 - **Eval outcomes** (with `--eval-outcome` or `--eval-labels`): how many eval runs failed and so do not count as coverage. A gap that a failing eval run took says so, and `suggest` says to fix the agent or that eval before writing another case. In JSON: `failed_eval_runs`, and `failing_eval_runs` on each gap.
 - **Covered but failing in production** (with outcomes): covered families whose failure rate is above the overall rate even at the low end of its 95% Wilson interval. The eval takes the path but probably does not try the inputs that fail; the failed runs are listed first. In JSON: `covered_failing`.
 - **Thinly covered**: covered families with `--thin-share` of traffic and fewer than `--min-cases` eval runs. In JSON: `thin`.
@@ -133,6 +136,8 @@ The action runs `check` (or `analyze` when no gate is set), writes the Markdown 
 | `traces`, `eval-filter` | | One trace set split by an attribute, `KEY=VALUE`. |
 | `min-coverage` | | Fail below this coverage. |
 | `min-common-coverage` | | Fail below this common-path coverage. |
+| `min-risky-coverage` | | Fail below this coverage of runs that call a risky tool. |
+| `risky-tools` | | Risky tool globs, one per line. |
 | `min-share` | `0.01` | Traffic share that makes a family common. |
 | `baseline` | | An earlier `result-file` to compare against. |
 | `max-drop` | `0.02` | With `baseline`, the largest allowed fall in coverage. |

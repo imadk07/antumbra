@@ -171,6 +171,13 @@ IgnoreTool = Annotated[
     list[str] | None,
     typer.Option(help="Leave out tools matching this glob, e.g. 'debug_*'. Repeatable."),
 ]
+RiskyTool = Annotated[
+    list[str] | None,
+    typer.Option(
+        help="Mark tools whose mistakes cost most, e.g. 'refund*'. Reports coverage of the "
+        "runs that call one, next to traffic-weighted coverage. Repeatable."
+    ),
+]
 RenameTool = Annotated[
     list[str] | None,
     typer.Option(
@@ -324,6 +331,7 @@ def _analyze(
     list_all_gaps: bool = False,
     thin_share: float = DEFAULT_THIN_SHARE,
     min_cases: int = DEFAULT_MIN_CASES,
+    risky_tools: list[str] | None = None,
 ) -> CoverageResult:
     warnings: list[str] = []
     template = check_template(trace_url) if trace_url is not None else None
@@ -346,6 +354,7 @@ def _analyze(
         list_all_gaps=list_all_gaps,
         thin_share=thin_share,
         min_cases=min_cases,
+        risky_tools=risky_tools or (),
     )
     if template is not None:
         result = with_trace_urls(result, template)
@@ -402,6 +411,7 @@ def analyze(
     trace_url: TraceUrl = None,
     ignore_tool: IgnoreTool = None,
     rename_tool: RenameTool = None,
+    risky_tool: RiskyTool = None,
 ) -> None:
     """Compare production trajectories against eval trajectories and report coverage."""
     inputs = Inputs(
@@ -421,6 +431,7 @@ def analyze(
             min_share=min_share,
             thin_share=thin_share,
             min_cases=min_cases,
+            risky_tools=risky_tool,
         )
     )
     _save(result, save)
@@ -464,6 +475,14 @@ def check(
             help="Fail if coverage of the common paths (see --min-share) is below this share.",
         ),
     ] = None,
+    min_risky_coverage: Annotated[
+        float | None,
+        typer.Option(
+            min=0.0,
+            max=1.0,
+            help="Fail if coverage of the runs that call a --risky-tool is below this share.",
+        ),
+    ] = None,
     max_new_gap: Annotated[
         float | None,
         typer.Option(
@@ -487,10 +506,18 @@ def check(
     trace_url: TraceUrl = None,
     ignore_tool: IgnoreTool = None,
     rename_tool: RenameTool = None,
+    risky_tool: RiskyTool = None,
 ) -> None:
     """Like analyze, then exit 1 if coverage misses a threshold or fell from a baseline."""
     _guard(
-        lambda: check_settings(min_coverage, baseline is not None, max_new_gap, min_common_coverage)
+        lambda: check_settings(
+            min_coverage,
+            baseline is not None,
+            max_new_gap,
+            min_common_coverage,
+            min_risky_coverage,
+            bool(risky_tool),
+        )
     )
     base = _load_baseline(baseline) if baseline is not None else None
     inputs = Inputs(
@@ -511,6 +538,7 @@ def check(
             min_share=min_share,
             thin_share=thin_share,
             min_cases=min_cases,
+            risky_tools=risky_tool,
         )
     )
     checked = _guard(
@@ -521,6 +549,7 @@ def check(
             max_drop=max_drop,
             max_new_gap=max_new_gap,
             min_common_coverage=min_common_coverage,
+            min_risky_coverage=min_risky_coverage,
         )
     )
     result = full.model_copy(update={"gaps": full.gaps[:top]})
@@ -567,6 +596,7 @@ def suggest(
     trace_url: TraceUrl = None,
     ignore_tool: IgnoreTool = None,
     rename_tool: RenameTool = None,
+    risky_tool: RiskyTool = None,
 ) -> None:
     """List the eval cases to write next: one per uncovered family, largest first."""
     inputs = Inputs(
@@ -585,6 +615,7 @@ def suggest(
             max_edits=max_edits,
             thin_share=thin_share,
             min_cases=min_cases,
+            risky_tools=risky_tool,
         )
     )
     _warn(result)

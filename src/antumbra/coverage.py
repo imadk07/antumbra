@@ -19,6 +19,7 @@ import random
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from fnmatch import fnmatchcase
 
 from pydantic import BaseModel
 
@@ -56,6 +57,7 @@ class Gap(BaseModel):
     labelled_runs: int = 0
     failed_runs: int = 0
     failing_eval_runs: int = 0
+    risky: bool = False
     stability: float | None = None
     example_run_ids: list[str]
     example_urls: list[str] = []
@@ -98,6 +100,19 @@ class CommonCoverage(BaseModel):
     ci_high: float
 
 
+class RiskyCoverage(BaseModel):
+    """Coverage of the production runs that call a tool the user marked risky."""
+
+    globs: list[str]
+    families: int
+    runs: int
+    share: float
+    coverage: float
+    ci_low: float
+    ci_high: float
+    uncovered_families: int
+
+
 class SettingVariant(BaseModel):
     """Coverage with one path setting changed from the one in use."""
 
@@ -134,6 +149,7 @@ class CoverageResult(BaseModel):
     measured: bool = True
     tool_rules: list[str] = []
     common: CommonCoverage | None = None
+    risky: RiskyCoverage | None = None
     unseen_estimate: float | None = None
     settings_range: SettingsRange | None = None
     labelled_runs: int = 0
@@ -147,6 +163,16 @@ class CoverageResult(BaseModel):
     uncovered_family_ids: list[str] = []
     eval_only: list[EvalOnlyFamily] = []
     warnings: list[str] = []
+
+
+def _is_risky(family: "_Family", globs: Sequence[str]) -> bool:
+    """Whether any path in the family calls a tool matching one of ``globs``."""
+    return bool(globs) and any(
+        fnmatchcase(tool.removesuffix(ERROR_MARK), glob)
+        for path in family.paths
+        for tool in path
+        for glob in globs
+    )
 
 
 def family_id(key: FamilyKey, n: int) -> str:
@@ -521,6 +547,7 @@ def compute_coverage(
     list_all_gaps: bool = False,
     thin_share: float = DEFAULT_THIN_SHARE,
     min_cases: int = DEFAULT_MIN_CASES,
+    risky_tools: Sequence[str] = (),
 ) -> CoverageResult:
     """Coverage of ``prod`` by ``evals``.
 
@@ -541,6 +568,11 @@ def compute_coverage(
     one eval case may not try the inputs that matter. ``covered_failing``: when
     production runs carry outcomes (``Run.failed``), covered families whose
     failure rate is above the overall rate even at the low end of its 95% CI.
+
+    ``risky_tools`` are globs for tools whose mistakes cost the most, such as
+    ``refund*``. ``risky`` then reports coverage of the production runs that call
+    one, and each gap says whether it does, so a rare refund path is not hidden
+    behind common harmless ones.
 
     Eval runs marked failed (``Run.failed``) do not count as coverage: an eval
     that takes a path and fails has not shown the path works. Each gap counts
@@ -598,6 +630,28 @@ def compute_coverage(
             ci_low=low,
             ci_high=high,
         )
+    risky_keys = {k for k, f in families.items() if _is_risky(f, risky_tools)}
+    risky: RiskyCoverage | None = None
+    if risky_tools:
+        risky_runs = sum(len(families[k].run_ids) for k in risky_keys)
+        if risky_runs:
+            risky_covered = sum(len(families[k].run_ids) for k in risky_keys if k in eval_keys)
+            low, high = wilson_interval(risky_covered, risky_runs)
+            risky = RiskyCoverage(
+                globs=list(risky_tools),
+                families=len(risky_keys),
+                runs=risky_runs,
+                share=risky_runs / n,
+                coverage=risky_covered / risky_runs,
+                ci_low=low,
+                ci_high=high,
+                uncovered_families=sum(1 for k in risky_keys if k not in eval_keys),
+            )
+        else:
+            warnings.append(
+                "No production run calls a tool matching --risky-tool "
+                f"{', '.join(risky_tools)}; check the tool names in antumbra doctor."
+            )
     singletons = sum(1 for f in families.values() if len(f.run_ids) == 1)
     coverage = covered_runs / n
     spread: SettingsRange | None = None
@@ -626,6 +680,7 @@ def compute_coverage(
                 labelled_runs=family.labelled,
                 failed_runs=len(family.failed_run_ids),
                 failing_eval_runs=len(failing_evals[key].run_ids) if key in failing_evals else 0,
+                risky=key in risky_keys,
                 example_run_ids=family.run_ids[:MAX_EXAMPLES],
             )
             for key, family in families.items()
@@ -656,6 +711,7 @@ def compute_coverage(
         tool_rules=tool_names.rules() if tool_names is not None else [],
         measured=prod_has_tools,
         common=common,
+        risky=risky,
         unseen_estimate=singletons / n,
         settings_range=spread,
         labelled_runs=labelled,
@@ -665,7 +721,8 @@ def compute_coverage(
         min_cases=min_cases,
         thin=thin,
         covered_failing=failing,
-        gaps=gaps if list_all_gaps else gaps[:top],
+        # Risky gaps are always listed, however little traffic they carry.
+        gaps=gaps if list_all_gaps else gaps[:top] + [g for g in gaps[top:] if g.risky],
         uncovered_family_ids=sorted(g.family_id for g in gaps),
         eval_only=sorted(
             (

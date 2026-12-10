@@ -17,12 +17,19 @@ def check_settings(
     has_baseline: bool,
     max_new_gap: float | None,
     min_common_coverage: float | None = None,
+    min_risky_coverage: float | None = None,
+    has_risky_tools: bool = False,
 ) -> None:
     """ValueError for a combination of settings that cannot be checked."""
     if max_new_gap is not None and not has_baseline:
         raise ValueError("--max-new-gap needs --baseline")
-    if min_coverage is None and min_common_coverage is None and not has_baseline:
-        raise ValueError("give --min-coverage, --min-common-coverage or --baseline")
+    if min_risky_coverage is not None and not has_risky_tools:
+        raise ValueError("--min-risky-coverage needs --risky-tool")
+    thresholds = (min_coverage, min_common_coverage, min_risky_coverage)
+    if all(t is None for t in thresholds) and not has_baseline:
+        raise ValueError(
+            "give --min-coverage, --min-common-coverage, --min-risky-coverage or --baseline"
+        )
 
 
 class CheckOutcome(BaseModel):
@@ -39,9 +46,18 @@ def run_check(
     max_drop: float = 0.02,
     max_new_gap: float | None = None,
     min_common_coverage: float | None = None,
+    min_risky_coverage: float | None = None,
 ) -> CheckOutcome:
     """Check ``result``. ``result.gaps`` must hold every gap, not only the top ones."""
-    check_settings(min_coverage, baseline is not None, max_new_gap, min_common_coverage)
+    check_settings(
+        min_coverage,
+        baseline is not None,
+        max_new_gap,
+        min_common_coverage,
+        min_risky_coverage,
+        # A result made with risky tools that no run calls has no ``risky``; it fails below.
+        min_risky_coverage is not None,
+    )
     failures: list[str] = []
     if not result.measured:
         failures.append(
@@ -61,6 +77,19 @@ def run_check(
             failures.append(
                 f"Common-path coverage {common.coverage:.1%} is below the minimum "
                 f"{min_common_coverage:.1%}."
+            )
+    if min_risky_coverage is not None:
+        risky = result.risky
+        if risky is None:
+            failures.append(
+                "No production run calls a --risky-tool, so risky-path coverage cannot be "
+                "checked; check the tool names."
+            )
+        elif risky.coverage < min_risky_coverage - _EPS:
+            failures.append(
+                f"Risky-path coverage {risky.coverage:.1%} is below the minimum "
+                f"{min_risky_coverage:.1%} ({risky.uncovered_families:,} uncovered families "
+                "call a risky tool)."
             )
     if baseline is not None:
         if baseline.method != result.method:

@@ -29,6 +29,7 @@ class SuggestedCase(BaseModel):
     labelled_runs: int = 0
     failed_runs: int = 0
     failing_eval_runs: int = 0
+    risky: bool = False
     example_run_ids: list[str]
     example_urls: list[str]
 
@@ -68,11 +69,13 @@ def suggested_cases(result: CoverageResult) -> list[SuggestedCase]:
             labelled_runs=gap.labelled_runs,
             failed_runs=gap.failed_runs,
             failing_eval_runs=gap.failing_eval_runs,
+            risky=gap.risky,
             example_run_ids=gap.example_run_ids,
             example_urls=gap.example_urls,
         )
         for gap in result.gaps
     ]
+    uncovered.sort(key=lambda c: not c.risky)  # risky first; stable, so largest first within
     thin = [_covered_case("thin", f) for f in result.thin if f.family_id not in flagged]
     return failing + uncovered + thin
 
@@ -127,9 +130,11 @@ def render_suggestions(result: CoverageResult) -> str:
         lines += [
             "## Eval cases to write",
             "",
-            "Production behaviours with no eval case, largest first. For each, write an eval "
-            "input that makes the agent take this tool sequence; the example runs show "
-            "realistic inputs. Uncovered means unchecked, not broken.",
+            "Production behaviours with no eval case, "
+            + ("those calling a risky tool first, then " if result.risky else "")
+            + "largest first. For each, write an eval input that makes the agent take this "
+            "tool sequence; the example runs show realistic inputs. Uncovered means unchecked, "
+            "not broken.",
             "",
         ]
         for case in uncovered:
@@ -142,6 +147,8 @@ def render_suggestions(result: CoverageResult) -> str:
                 f"- [ ] **{case.share:.0%} of production runs** ({case.prod_runs:,} runs, "
                 f"{case.runs_with_errors:,} with an error span{failed}): {_tools(case)}"
             )
+            if case.risky:
+                lines.append("  - Calls a risky tool: a mistake here costs more than its share.")
             if k := case.failing_eval_runs:
                 lines.append(
                     f"  - An eval already takes this path and fails ({k:,} "

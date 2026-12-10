@@ -23,6 +23,12 @@ inputs:
   min-common-coverage:
     description: Fail if coverage of the common paths (2+ runs and min-share of traffic) is below this share.
     default: ""
+  min-risky-coverage:
+    description: Fail if coverage of the runs that call a risky tool (see risky-tools) is below this share.
+    default: ""
+  risky-tools:
+    description: Globs for tools whose mistakes cost most, one per line, e.g. "refund*". Reports risky-path coverage and always lists their gaps.
+    default: ""
   min-share:
     description: Common paths are families with 2+ runs and at least this share of traffic.
     default: "0.01"
@@ -80,7 +86,7 @@ outputs:
     description: Coverage as a share between 0 and 1.
     value: ${{ steps.run.outputs.coverage }}
   passed:
-    description: "true if the check passed (always true without min-coverage, min-common-coverage or baseline)."
+    description: "true if the check passed (always true without min-coverage, min-common-coverage, min-risky-coverage or baseline)."
     value: ${{ steps.run.outputs.passed }}
   result-file:
     description: Path of the JSON result, for use as a later baseline.
@@ -107,6 +113,8 @@ runs:
         IN_EVAL_FILTER: ${{ inputs.eval-filter }}
         IN_MIN_COVERAGE: ${{ inputs.min-coverage }}
         IN_MIN_COMMON_COVERAGE: ${{ inputs.min-common-coverage }}
+        IN_MIN_RISKY_COVERAGE: ${{ inputs.min-risky-coverage }}
+        IN_RISKY_TOOLS: ${{ inputs.risky-tools }}
         IN_MIN_SHARE: ${{ inputs.min-share }}
         IN_BASELINE: ${{ inputs.baseline }}
         IN_MAX_DROP: ${{ inputs.max-drop }}
@@ -133,10 +141,11 @@ runs:
           --only-binary :all: -r "$GITHUB_ACTION_PATH/.github/action-requirements.txt"
         antumbra() { PYTHONPATH="$GITHUB_ACTION_PATH/src" "$venv/bin/python" -m antumbra "$@"; }
         result="$RUNNER_TEMP/antumbra-result.json"
-        if [ -n "$IN_MIN_COVERAGE$IN_MIN_COMMON_COVERAGE$IN_BASELINE$IN_MAX_NEW_GAP" ]; then
+        if [ -n "$IN_MIN_COVERAGE$IN_MIN_COMMON_COVERAGE$IN_MIN_RISKY_COVERAGE$IN_BASELINE$IN_MAX_NEW_GAP" ]; then
           args=(check --max-drop "$IN_MAX_DROP")
           [ -z "$IN_MIN_COVERAGE" ] || args+=(--min-coverage "$IN_MIN_COVERAGE")
           [ -z "$IN_MIN_COMMON_COVERAGE" ] || args+=(--min-common-coverage "$IN_MIN_COMMON_COVERAGE")
+          [ -z "$IN_MIN_RISKY_COVERAGE" ] || args+=(--min-risky-coverage "$IN_MIN_RISKY_COVERAGE")
           [ -z "$IN_BASELINE" ] || args+=(--baseline "$IN_BASELINE")
           [ -z "$IN_MAX_NEW_GAP" ] || args+=(--max-new-gap "$IN_MAX_NEW_GAP")
         else
@@ -154,6 +163,9 @@ runs:
         [ -z "$IN_EVAL_OUTCOME" ] || args+=(--eval-outcome "$IN_EVAL_OUTCOME")
         [ -z "$IN_EVAL_LABELS" ] || args+=(--eval-labels "$IN_EVAL_LABELS")
         args+=(--thin-share "$IN_THIN_SHARE" --min-cases "$IN_MIN_CASES")
+        while IFS= read -r glob; do
+          [ -z "$glob" ] || args+=(--risky-tool "$glob")
+        done <<<"$IN_RISKY_TOOLS"
         [ "$IN_OUTCOMES" != "true" ] || args+=(--outcomes)
         [ "$IN_COLLAPSE_REPEATS" != "true" ] || args+=(--collapse-repeats)
         report="$RUNNER_TEMP/antumbra-report.md"

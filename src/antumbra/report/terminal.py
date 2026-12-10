@@ -31,7 +31,8 @@ def render_summary(result: CoverageResult) -> str:
 
 
 def _gap_details(gap: Gap) -> list[str]:
-    facts = f"{gap.prod_runs:,} runs, {gap.runs_with_errors:,} with an error span."
+    facts = "Calls a risky tool. " if gap.risky else ""
+    facts += f"{gap.prod_runs:,} runs, {gap.runs_with_errors:,} with an error span."
     if gap.labelled_runs:
         facts += f" {gap.failed_runs:,} of {gap.labelled_runs:,} labelled runs failed."
     if k := gap.failing_eval_runs:
@@ -64,6 +65,13 @@ def _tail_lines(result: CoverageResult) -> list[str]:
         lines.append(
             f"Common paths coverage: {covered}, {c.runs:,} runs in {c.families:,} "
             f"families with 2+ runs and {c.min_share:.0%}+ of traffic"
+        )
+    if (r := result.risky) is not None:
+        covered = _with_interval(r.coverage, r.ci_low, r.ci_high, result.ci_level)
+        lines.append(
+            f"Risky paths coverage: {covered}, {r.runs:,} runs ({r.share:.0%} of traffic) "
+            f"calling {', '.join(r.globs)}; {r.uncovered_families:,} of {r.families:,} "
+            "families uncovered"
         )
     if result.unseen_estimate is not None:
         lines.append(
