@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 
 from pydantic import BaseModel
 
-from antumbra.families import FamilyKey, method_name, ngram_key
+from antumbra.families import FamilyKey, edit_distance, method_name, ngram_key
 from antumbra.model import Run
 from antumbra.paths import AbstractPath, ToolNames, build_path, format_path
 
@@ -31,8 +31,9 @@ SCHEMA_VERSION = 1
 Z_95 = 1.959963984540054  # two-sided 95% normal quantile
 
 SUPPORTED_CONVENTIONS = (
-    "OpenInference (openinference.span.kind = TOOL or RETRIEVER) and "
-    "OpenTelemetry GenAI (gen_ai.operation.name = execute_tool)"
+    "OpenInference (openinference.span.kind = TOOL or RETRIEVER), "
+    "OpenTelemetry GenAI (gen_ai.operation.name = execute_tool) and "
+    "Traceloop/OpenLLMetry (traceloop.span.kind = tool)"
 )
 
 
@@ -82,6 +83,8 @@ class CoverageResult(BaseModel):
     ci_method: str = "wilson"
     ngram_n: int
     method: str
+    run_unit: str = "trace"
+    measured: bool = True
     tool_rules: list[str] = []
     common: CommonCoverage | None = None
     unseen_estimate: float | None = None
@@ -115,6 +118,12 @@ class _Family:
         }
         self.failing_tools.update(name for name in failed if name is not None)
 
+    def merge(self, other: "_Family") -> None:
+        self.run_ids.extend(other.run_ids)
+        self.paths.update(other.paths)
+        self.runs_with_errors += other.runs_with_errors
+        self.failing_tools.update(other.failing_tools)
+
     def most_failing_tools(self) -> list[str]:
         """Tools with an error span, by the number of runs they failed in."""
         return [name for name, _ in sorted(self.failing_tools.items(), key=lambda i: (-i[1], i[0]))]
@@ -123,6 +132,50 @@ class _Family:
         """The most common exact path in the family; ties broken lexicographically."""
         _, _, path = min((-count, format_path(p), p) for p, count in self.paths.items())
         return path
+
+
+def _merge_near_paths(
+    families: dict[FamilyKey, _Family],
+    eval_families: dict[FamilyKey, _Family],
+    max_edits: int,
+) -> tuple[dict[FamilyKey, _Family], dict[FamilyKey, _Family]]:
+    """Merge families whose paths differ by at most ``max_edits`` steps.
+
+    Production families are taken largest first; each joins the first (largest)
+    group whose leader's path is within ``max_edits`` of its own, or leads a new
+    group. Only leaders are compared, so near matches cannot chain. Eval families
+    join production groups the same way, or stay on their own.
+    """
+
+    def order(item: tuple[FamilyKey, _Family]) -> tuple[int, str]:
+        return -len(item[1].run_ids), format_path(item[1].representative())
+
+    leaders: list[tuple[FamilyKey, AbstractPath]] = []
+    merged: dict[FamilyKey, _Family] = {}
+
+    def leader_for(path: AbstractPath) -> FamilyKey | None:
+        return next(
+            (
+                key
+                for key, lead in leaders
+                if abs(len(lead) - len(path)) <= max_edits
+                and edit_distance(lead, path) <= max_edits
+            ),
+            None,
+        )
+
+    for key, family in sorted(families.items(), key=order):
+        leader = leader_for(family.representative())
+        if leader is None:
+            leaders.append((key, family.representative()))
+            merged[key] = _Family()
+            leader = key
+        merged[leader].merge(family)
+    merged_evals: dict[FamilyKey, _Family] = {}
+    for key, family in sorted(eval_families.items(), key=order):
+        leader = leader_for(family.representative()) or key
+        merged_evals.setdefault(leader, _Family()).merge(family)
+    return merged, merged_evals
 
 
 def wilson_interval(successes: int, n: int, z: float = Z_95) -> tuple[float, float]:
@@ -145,6 +198,93 @@ def _no_tools_warning(which: str) -> str:
     )
 
 
+@dataclass
+class _Groups:
+    families: dict[FamilyKey, _Family]
+    eval_families: dict[FamilyKey, _Family]
+    eval_paths: list[AbstractPath]
+    prod_has_tools: bool
+    prod_has_tool_spans: bool
+
+    @property
+    def eval_keys(self) -> set[FamilyKey]:
+        return set(self.eval_families)
+
+
+def _group(
+    prod: Sequence[Run],
+    evals: Sequence[Run],
+    *,
+    ngram_n: int,
+    tool_names: ToolNames | None,
+    outcomes: bool,
+    collapse_repeats: bool,
+    max_edits: int,
+) -> _Groups:
+    """Production and eval runs grouped into path families."""
+
+    def path_of(run: Run) -> AbstractPath:
+        return build_path(run, tool_names, outcomes=outcomes, collapse_repeats=collapse_repeats)
+
+    eval_paths = [path_of(r) for r in evals]
+    eval_families: dict[FamilyKey, _Family] = {}
+    for run, path in zip(evals, eval_paths, strict=True):
+        eval_families.setdefault(ngram_key(path, ngram_n), _Family()).add(run, path)
+    families: dict[FamilyKey, _Family] = {}
+    prod_has_tools = prod_has_tool_spans = False
+    for run in prod:
+        path = path_of(run)
+        prod_has_tools = prod_has_tools or bool(path)
+        prod_has_tool_spans = prod_has_tool_spans or bool(build_path(run))
+        families.setdefault(ngram_key(path, ngram_n), _Family()).add(run, path, tool_names)
+    if max_edits > 0:
+        families, eval_families = _merge_near_paths(families, eval_families, max_edits)
+    return _Groups(families, eval_families, eval_paths, prod_has_tools, prod_has_tool_spans)
+
+
+class RunFamily(BaseModel):
+    """The family one production run falls in, and whether any eval run covers it."""
+
+    run_id: str
+    family_id: str
+    covered: bool
+
+
+def run_families(
+    prod: Sequence[Run],
+    evals: Sequence[Run],
+    *,
+    ngram_n: int = 2,
+    tool_names: ToolNames | None = None,
+    outcomes: bool = False,
+    collapse_repeats: bool = False,
+    max_edits: int = 0,
+) -> list[RunFamily]:
+    """Each production run's family and coverage, with the same options as ``compute_coverage``.
+
+    Use it to join coverage with your own per-run labels, such as failures.
+    """
+    groups = _group(
+        prod,
+        evals,
+        ngram_n=ngram_n,
+        tool_names=tool_names,
+        outcomes=outcomes,
+        collapse_repeats=collapse_repeats,
+        max_edits=max_edits,
+    )
+    return sorted(
+        (
+            RunFamily(
+                run_id=run_id, family_id=family_id(key, ngram_n), covered=key in groups.eval_keys
+            )
+            for key, family in groups.families.items()
+            for run_id in family.run_ids
+        ),
+        key=lambda r: r.run_id,
+    )
+
+
 def compute_coverage(
     prod: Sequence[Run],
     evals: Sequence[Run],
@@ -155,6 +295,7 @@ def compute_coverage(
     outcomes: bool = False,
     collapse_repeats: bool = False,
     min_share: float = DEFAULT_MIN_SHARE,
+    max_edits: int = 0,
 ) -> CoverageResult:
     """Coverage of ``prod`` by ``evals``.
 
@@ -163,30 +304,24 @@ def compute_coverage(
     does not hide how well the frequent behaviour is tested. ``unseen_estimate`` is
     the Good-Turing estimate of the share of production runs whose family has not
     appeared in the sample at all: families seen once, divided by runs.
+    ``max_edits`` merges families whose paths differ by at most that many steps.
     """
     if not prod:
         raise ValueError("no production runs")
 
-    def path_of(run: Run) -> AbstractPath:
-        return build_path(run, tool_names, outcomes=outcomes, collapse_repeats=collapse_repeats)
-
-    eval_paths = [path_of(r) for r in evals]
-    eval_families: dict[FamilyKey, _Family] = {}
-    for run, path in zip(evals, eval_paths, strict=True):
-        eval_families.setdefault(ngram_key(path, ngram_n), _Family()).add(run, path)
-    eval_keys = eval_families.keys()
-
-    families: dict[FamilyKey, _Family] = {}
-    covered_runs = 0
-    prod_has_tools = False
-    prod_has_tool_spans = False
-    for run in prod:
-        path = path_of(run)
-        prod_has_tools = prod_has_tools or bool(path)
-        prod_has_tool_spans = prod_has_tool_spans or bool(build_path(run))
-        key = ngram_key(path, ngram_n)
-        covered_runs += key in eval_keys
-        families.setdefault(key, _Family()).add(run, path, tool_names)
+    groups = _group(
+        prod,
+        evals,
+        ngram_n=ngram_n,
+        tool_names=tool_names,
+        outcomes=outcomes,
+        collapse_repeats=collapse_repeats,
+        max_edits=max_edits,
+    )
+    families, eval_families, eval_keys = groups.families, groups.eval_families, groups.eval_keys
+    eval_paths, prod_has_tools = groups.eval_paths, groups.prod_has_tools
+    prod_has_tool_spans = groups.prod_has_tool_spans
+    covered_runs = sum(len(f.run_ids) for key, f in families.items() if key in eval_keys)
 
     n = len(prod)
     ci_low, ci_high = wilson_interval(covered_runs, n)
@@ -248,8 +383,11 @@ def compute_coverage(
         ci_low=ci_low,
         ci_high=ci_high,
         ngram_n=ngram_n,
-        method=method_name(ngram_n, outcomes=outcomes, collapse_repeats=collapse_repeats),
+        method=method_name(
+            ngram_n, outcomes=outcomes, collapse_repeats=collapse_repeats, max_edits=max_edits
+        ),
         tool_rules=tool_names.rules() if tool_names is not None else [],
+        measured=prod_has_tools,
         common=common,
         unseen_estimate=singletons / n,
         gaps=gaps[:top],

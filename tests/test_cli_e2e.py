@@ -47,9 +47,9 @@ def test_analyze_demo_fixtures() -> None:
 
 
 def test_analyze_warns_on_stderr_when_no_tools_recognised(tmp_path: Path) -> None:
-    # A tool span in a convention antumbra does not read (Traceloop/OpenLLMetry).
+    # A tool span in a convention antumbra does not read.
     span = synth.span(
-        "t1", "s1", "lookup_order.tool", start_ns=0, end_ns=1, attrs={"traceloop.span.kind": "tool"}
+        "t1", "s1", "lookup_order", start_ns=0, end_ns=1, attrs={"langsmith.span.kind": "tool"}
     )
     (tmp_path / "t.json").write_text(json.dumps(synth.request([span])))
 

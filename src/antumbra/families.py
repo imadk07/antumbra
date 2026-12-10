@@ -28,9 +28,33 @@ def ngram_key(path: AbstractPath, n: int = 2) -> FamilyKey:
     return tuple(sorted(Counter(grams).items()))
 
 
-def method_name(n: int, *, outcomes: bool = False, collapse_repeats: bool = False) -> str:
+def edit_distance(a: AbstractPath, b: AbstractPath) -> int:
+    """Steps to insert or delete to turn path ``a`` into path ``b``.
+
+    There is no substitution: a different tool in the same place is a real change
+    of behaviour, so it costs two edits (delete one tool, insert the other), while
+    an extra retry or a skipped step costs one.
+    """
+    previous = [0] * (len(b) + 1)  # longest common subsequence, row by row
+    for step in a:
+        current = [0]
+        for j, other in enumerate(b, start=1):
+            current.append(
+                previous[j - 1] + 1 if step == other else max(previous[j], current[j - 1])
+            )
+        previous = current
+    return len(a) + len(b) - 2 * previous[-1]
+
+
+def method_name(
+    n: int, *, outcomes: bool = False, collapse_repeats: bool = False, max_edits: int = 0
+) -> str:
     """The method as text. Results with different methods have incomparable families."""
     options = "".join(
-        [", outcomes" if outcomes else "", ", collapse-repeats" if collapse_repeats else ""]
+        [
+            ", outcomes" if outcomes else "",
+            ", collapse-repeats" if collapse_repeats else "",
+            f", max-edits={max_edits}" if max_edits else "",
+        ]
     )
     return f"tool-ngram-bag(n={n}{options})"
