@@ -29,6 +29,14 @@ def test_hand_worked_example() -> None:
     assert result.ci_method == "wilson"
     assert result.method == "tool-ngram-bag(n=2)"
     assert result.warnings == []
+    # common families: a (6 runs) and b (3); c is a one-off. Good-Turing: 1 singleton / 10 runs
+    assert result.common is not None
+    assert (result.common.families, result.common.runs) == (2, 9)
+    assert result.common.coverage == pytest.approx(6 / 9)
+    assert result.unseen_estimate == pytest.approx(0.1)
+    # raising min_share to 50% leaves only a, which is covered
+    strict = compute_coverage(prod, evals, min_share=0.5).common
+    assert strict is not None and (strict.runs, strict.coverage) == (6, 1.0)
 
 
 def test_evals_equal_prod_is_full_coverage() -> None:
@@ -104,6 +112,7 @@ def test_families_carry_stable_ids_error_counts_and_eval_only_families() -> None
 
     (gap,) = result.gaps
     assert (gap.path, gap.prod_runs, gap.runs_with_errors) == ("a > a", 2, 1)
+    assert gap.failing_tools == ["a"]
     assert gap.family_id == again.gaps[0].family_id
     assert gap.family_id != compute_coverage(prod, evals, ngram_n=1).gaps[0].family_id
     assert [(f.path, f.eval_runs) for f in result.eval_only] == [("c", 2)]

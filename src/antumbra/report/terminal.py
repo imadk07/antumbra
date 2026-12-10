@@ -12,6 +12,7 @@ def render_summary(result: CoverageResult) -> str:
         f"Production runs: {result.prod_runs:,}    Eval runs: {result.eval_runs:,}",
         f"Path families found: {result.families:,} ({result.covered_families:,} covered by evals)",
         _coverage_line(result),
+        *_tail_lines(result),
     ]
     if result.gaps:
         lines.append("Biggest gaps (share of production traffic, 0 eval cases):")
@@ -38,10 +39,30 @@ def _gap_details(gap: Gap) -> list[str]:
 
 
 def _coverage_line(result: CoverageResult) -> str:
-    """Whole percents, or one decimal when whole percents would show a zero-width interval."""
-    low, high = result.ci_low * 100, result.ci_high * 100
-    d = 1 if round(low) == round(high) else 0
-    return (
-        f"Trajectory coverage: {result.coverage * 100:.{d}f}% "
-        f"({result.ci_level:.0%} CI {low:.{d}f} to {high:.{d}f}%)"
+    return "Trajectory coverage: " + _with_interval(
+        result.coverage, result.ci_low, result.ci_high, result.ci_level
     )
+
+
+def _tail_lines(result: CoverageResult) -> list[str]:
+    """Coverage of the common families, and the estimated share of unseen behaviour."""
+    lines: list[str] = []
+    if (c := result.common) is not None:
+        covered = _with_interval(c.coverage, c.ci_low, c.ci_high, result.ci_level)
+        lines.append(
+            f"Common paths coverage: {covered}, {c.runs:,} runs in {c.families:,} "
+            f"families with 2+ runs and {c.min_share:.0%}+ of traffic"
+        )
+    if result.unseen_estimate is not None:
+        lines.append(
+            f"Not yet seen: an estimated {result.unseen_estimate:.0%} of production runs follow "
+            "paths this sample has not shown (Good-Turing)"
+        )
+    return lines
+
+
+def _with_interval(value: float, ci_low: float, ci_high: float, level: float) -> str:
+    """Whole percents, or one decimal when whole percents would show a zero-width interval."""
+    low, high = ci_low * 100, ci_high * 100
+    d = 1 if round(low) == round(high) else 0
+    return f"{value * 100:.{d}f}% ({level:.0%} CI {low:.{d}f} to {high:.{d}f}%)"

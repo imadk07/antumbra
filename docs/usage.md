@@ -1,0 +1,180 @@
+# Antumbra usage reference
+
+Everything the [README](../README.md) leaves out: every command and option, exit codes, the GitHub Action, the Python API and how to get traces in.
+
+- [Commands](#commands)
+- [Options](#options)
+- [Reading the report](#reading-the-report)
+- [Exit codes](#exit-codes)
+- [GitHub Action](#github-action)
+- [Python API](#python-api)
+- [Getting traces in](#getting-traces-in)
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `antumbra analyze` | The coverage report: runs, families, coverage with a 95% CI, the biggest gaps with example runs, and eval-only families. |
+| `antumbra check` | The same report, then exit `1` when a gate fails (see [Gate options](#gate-options-check)). |
+| `antumbra suggest` | The eval cases to write next, as a Markdown checklist or JSON: one per uncovered family, with its tool sequence, traffic share and example runs. When most of a family's runs had a failed step, it names the failing tools and says to inject that fault in the eval harness, since no input alone will reproduce it. |
+
+All three take the same inputs and path options.
+
+## Options
+
+### Inputs
+
+| Option | Meaning |
+| --- | --- |
+| `--prod PATH`, `--evals PATH` | Production and eval-run traces: an OTLP/JSON file, a directory of them, or `-` for stdin (only one of the two). |
+| `--traces PATH --eval-filter KEY=VALUE` | One trace set; runs where any span or resource has that attribute value are evals, the rest are production. |
+| `--max-file-size MIB` | Default 512. The largest `.json` file read whole; larger files are only read as JSON Lines, which streams. Also caps the length of one JSON Lines line. |
+
+### Path detail
+
+| Option | Meaning |
+| --- | --- |
+| `--ngram N` | Default `2`. Paths are compared as bags of tool-name n-grams. `1` groups runs by which tools ran (and how often); `2` also distinguishes order and retries. |
+| `--outcomes` | Mark failed steps, so `search (error) > search` (a retry after a failure) is a different family from `search > search` (two calls that both worked). |
+| `--collapse-repeats` | Merge consecutive identical steps, so `search > search` counts as `search`. On its own it also merges a failed call with its retry, which can hide failure paths; use it with `--outcomes`. |
+| `--ignore-tool GLOB` | Leave out matching tools, e.g. `debug_*`. Repeatable. |
+| `--rename-tool GLOB=NAME` | Rename matching tools, e.g. `search_v*=search`. Repeatable; the first matching rule wins. |
+| `--min-share SHARE` | Default `0.01`. Common paths are families with 2+ runs and at least this share of traffic (`analyze` and `check`). |
+
+Path detail can move the coverage number a lot. Try the report with and without these options before choosing a gate.
+
+### Output
+
+| Option | Meaning |
+| --- | --- |
+| `--format text\|json\|markdown` | `text` for the terminal, `json` for scripts, `markdown` for pull request comments and CI job summaries. `suggest` defaults to `markdown`. |
+| `--save FILE` | Also write the full JSON result, for example as a later `--baseline`. |
+| `--top N` | Default 10. How many gaps to list. |
+| `--trace-url TEMPLATE` | Turn example run ids into links, e.g. `https://tracing.example/trace/{run_id}`. |
+
+### Gate options (`check`)
+
+| Option | Fails when |
+| --- | --- |
+| `--min-coverage SHARE` | Coverage is below this share. |
+| `--min-common-coverage SHARE` | Coverage of the common paths is below this share, or no family is common enough to measure. |
+| `--baseline FILE --max-drop SHARE` | Coverage fell more than `SHARE` (default 0.02) since a result saved with `--save`. |
+| `--baseline FILE --max-new-gap SHARE` | A family that was not a gap in the baseline now is, and holds more than `SHARE` of traffic. |
+
+Give at least one of `--min-coverage`, `--min-common-coverage` or `--baseline`. Coverage is compared as a point estimate; the confidence interval is in the report, so a reviewer can judge whether a small change is noise. A baseline must use the same `--ngram`, `--outcomes`, `--collapse-repeats`, `--ignore-tool` and `--rename-tool` settings, so families can be matched; `check` refuses one that does not.
+
+## Reading the report
+
+```
+Production runs: 2,000    Eval runs: 40
+Path families found: 8 (5 covered by evals)
+Trajectory coverage: 68% (95% CI 66 to 70%)
+Common paths coverage: 68% (95% CI 66 to 70%), 2,000 runs in 8 families with 2+ runs and 1%+ of traffic
+Not yet seen: an estimated 0% of production runs follow paths this sample has not shown (Good-Turing)
+Biggest gaps (share of production traffic, 0 eval cases):
+  1. 14%  lookup_order > lookup_order > ask_user
+          289 runs, 289 with an error span. Examples: prod-00004, prod-00008
+```
+
+- **Trajectory coverage**: the share of production runs whose path family has at least one eval run, with a Wilson score 95% interval.
+- **Common paths coverage**: the same, counting only families with 2+ runs and `--min-share` of traffic. Real agents produce a long tail of one-off paths that pulls the overall number down; this line shows how well the frequent behaviour is tested.
+- **Not yet seen**: the Good-Turing estimate of behaviour the sample has not shown at all, i.e. the share of runs whose path appeared exactly once. It is an estimate, not a measurement, and is unvalidated.
+- **Biggest gaps**: uncovered families, largest first, with how many of their runs had an error span and example run ids (trace ids) to open in your tracing tool.
+- **Eval-only families**: eval paths that no production run takes, listed when present.
+
+If no tool spans are recognised, or no eval runs are found, a warning goes to stderr instead of a silently misleading number.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| `0` | The report was produced, and `check` passed. Warnings, if any, are on stderr. |
+| `1` | `antumbra check` failed. |
+| `2` | Bad input, such as a missing path, invalid JSON or no production runs. |
+| `3` | Internal error. No trace content is shown; please [report it](https://github.com/imadk07/antumbra/issues). |
+
+## GitHub Action
+
+The action runs `check` (or `analyze` when no gate is set), writes the Markdown report to the job summary, and fails the job when the check fails.
+
+```yaml
+- uses: imadk07/antumbra@main # pin to a release commit SHA once v0.1.0 is out
+  id: coverage
+  with:
+    prod: traces/prod
+    evals: traces/evals
+    min-coverage: "0.6"
+    outcomes: "true"
+```
+
+| Input | Default | Meaning |
+| --- | --- | --- |
+| `prod`, `evals` | | Production and eval traces (file or directory). |
+| `traces`, `eval-filter` | | One trace set split by an attribute, `KEY=VALUE`. |
+| `min-coverage` | | Fail below this coverage. |
+| `min-common-coverage` | | Fail below this common-path coverage. |
+| `min-share` | `0.01` | Traffic share that makes a family common. |
+| `baseline` | | An earlier `result-file` to compare against. |
+| `max-drop` | `0.02` | With `baseline`, the largest allowed fall in coverage. |
+| `max-new-gap` | | With `baseline`, fail on a new gap above this share. |
+| `ngram` | `2` | Path detail level. |
+| `outcomes`, `collapse-repeats` | `false` | Set to `"true"` to enable. |
+| `top` | `10` | Number of gaps listed. |
+| `trace-url` | | Link template containing `{run_id}`. |
+
+Outputs: `coverage` (a share between 0 and 1), `passed`, and `result-file`, a JSON result you can keep (for example as an artifact) and pass as `baseline` next time. The action installs Antumbra's locked, hash-checked dependencies into its own virtual environment and leaves your job's Python unchanged.
+
+## Python API
+
+```python
+from pathlib import Path
+
+from antumbra import compute_coverage, read_runs, render_summary, run_check
+
+result = compute_coverage(
+    read_runs(Path("traces/prod")),
+    read_runs(Path("traces/evals")),
+    outcomes=True,
+)
+print(result.coverage, result.common, [gap.tools for gap in result.gaps])
+print(render_summary(result))
+print(run_check(result, min_coverage=0.6).passed)
+```
+
+Exported: `read_runs`, `split_runs`, `compute_coverage`, `run_check`, `render_summary`, `render_markdown`, and the `CoverageResult`, `CommonCoverage`, `Gap`, `EvalOnlyFamily`, `CheckOutcome`, `Run`, `Step` and `ToolNames` models. The package is typed (`py.typed`), and `python -m antumbra` works like the `antumbra` command. The JSON result has a `schema_version` field, which changes when the format does, and stable `family_id`s, so results can be diffed across runs.
+
+## Getting traces in
+
+Antumbra reads OTLP/JSON: a file, a directory of `.json`, `.jsonl`, `.json.gz` or `.jsonl.gz` files, or `-` for stdin. Tool calls are recognised by the [OpenInference](https://github.com/Arize-ai/openinference) convention (`openinference.span.kind` = `TOOL` or `RETRIEVER`) and the [OpenTelemetry GenAI](https://opentelemetry.io/docs/specs/semconv/gen-ai/) convention (`gen_ai.operation.name` = `execute_tool`). Spans are grouped into runs by trace id.
+
+**Production and eval traces in separate places:** `--prod DIR --evals DIR`.
+
+**Both in one place**, which is common when evals export to the same backend: tag eval runs with an attribute, for example the resource attribute `deployment.environment=eval`, and split on it:
+
+```bash
+antumbra analyze --traces traces/ --eval-filter deployment.environment=eval
+```
+
+The value is compared and never stored.
+
+**Writing OTLP/JSON files.** If your agent already exports OpenTelemetry traces, add the [Collector file exporter](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/exporter/fileexporter) next to your existing backend:
+
+```yaml
+receivers:
+  otlp:
+    protocols:
+      grpc:
+      http:
+exporters:
+  file:
+    path: ./traces/prod/traces.jsonl
+    rotation:
+      max_megabytes: 100
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      exporters: [file] # plus the exporter for your tracing backend
+```
+
+The Collector writes JSON Lines even when the file is named `.json`; Antumbra handles both. The file exporter only compresses with zstd, and Antumbra reads gzip, so decompress zstd files through stdin: `zstd -dc traces.jsonl.zst | antumbra analyze --prod - --evals traces/evals/`.

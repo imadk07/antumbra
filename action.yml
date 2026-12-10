@@ -20,6 +20,12 @@ inputs:
   min-coverage:
     description: Fail if coverage is below this share, e.g. 0.6.
     default: ""
+  min-common-coverage:
+    description: Fail if coverage of the common paths (2+ runs and min-share of traffic) is below this share.
+    default: ""
+  min-share:
+    description: Common paths are families with 2+ runs and at least this share of traffic.
+    default: "0.01"
   baseline:
     description: An earlier result file (the result-file output of an earlier run) to compare against.
     default: ""
@@ -32,6 +38,12 @@ inputs:
   ngram:
     description: Path detail level (tool-name n-gram size).
     default: "2"
+  outcomes:
+    description: Set to "true" to mark failed steps in paths, so a retry after a failure is its own family.
+    default: "false"
+  collapse-repeats:
+    description: Set to "true" to merge consecutive identical steps in paths.
+    default: "false"
   top:
     description: Number of gaps to list.
     default: "10"
@@ -44,7 +56,7 @@ outputs:
     description: Coverage as a share between 0 and 1.
     value: ${{ steps.run.outputs.coverage }}
   passed:
-    description: "true if the check passed (always true without min-coverage or baseline)."
+    description: "true if the check passed (always true without min-coverage, min-common-coverage or baseline)."
     value: ${{ steps.run.outputs.passed }}
   result-file:
     description: Path of the JSON result, for use as a later baseline.
@@ -70,10 +82,14 @@ runs:
         IN_TRACES: ${{ inputs.traces }}
         IN_EVAL_FILTER: ${{ inputs.eval-filter }}
         IN_MIN_COVERAGE: ${{ inputs.min-coverage }}
+        IN_MIN_COMMON_COVERAGE: ${{ inputs.min-common-coverage }}
+        IN_MIN_SHARE: ${{ inputs.min-share }}
         IN_BASELINE: ${{ inputs.baseline }}
         IN_MAX_DROP: ${{ inputs.max-drop }}
         IN_MAX_NEW_GAP: ${{ inputs.max-new-gap }}
         IN_NGRAM: ${{ inputs.ngram }}
+        IN_OUTCOMES: ${{ inputs.outcomes }}
+        IN_COLLAPSE_REPEATS: ${{ inputs.collapse-repeats }}
         IN_TOP: ${{ inputs.top }}
         IN_TRACE_URL: ${{ inputs.trace-url }}
       run: |
@@ -85,20 +101,24 @@ runs:
           --only-binary :all: -r "$GITHUB_ACTION_PATH/.github/action-requirements.txt"
         antumbra() { PYTHONPATH="$GITHUB_ACTION_PATH/src" "$venv/bin/python" -m antumbra "$@"; }
         result="$RUNNER_TEMP/antumbra-result.json"
-        if [ -n "$IN_MIN_COVERAGE$IN_BASELINE$IN_MAX_NEW_GAP" ]; then
+        if [ -n "$IN_MIN_COVERAGE$IN_MIN_COMMON_COVERAGE$IN_BASELINE$IN_MAX_NEW_GAP" ]; then
           args=(check --max-drop "$IN_MAX_DROP")
           [ -z "$IN_MIN_COVERAGE" ] || args+=(--min-coverage "$IN_MIN_COVERAGE")
+          [ -z "$IN_MIN_COMMON_COVERAGE" ] || args+=(--min-common-coverage "$IN_MIN_COMMON_COVERAGE")
           [ -z "$IN_BASELINE" ] || args+=(--baseline "$IN_BASELINE")
           [ -z "$IN_MAX_NEW_GAP" ] || args+=(--max-new-gap "$IN_MAX_NEW_GAP")
         else
           args=(analyze)
         fi
         args+=(--format markdown --save "$result" --ngram "$IN_NGRAM" --top "$IN_TOP")
+        args+=(--min-share "$IN_MIN_SHARE")
         [ -z "$IN_PROD" ] || args+=(--prod "$IN_PROD")
         [ -z "$IN_EVALS" ] || args+=(--evals "$IN_EVALS")
         [ -z "$IN_TRACES" ] || args+=(--traces "$IN_TRACES")
         [ -z "$IN_EVAL_FILTER" ] || args+=(--eval-filter "$IN_EVAL_FILTER")
         [ -z "$IN_TRACE_URL" ] || args+=(--trace-url "$IN_TRACE_URL")
+        [ "$IN_OUTCOMES" != "true" ] || args+=(--outcomes)
+        [ "$IN_COLLAPSE_REPEATS" != "true" ] || args+=(--collapse-repeats)
         report="$RUNNER_TEMP/antumbra-report.md"
         status=0
         antumbra "${args[@]}" >"$report" || status=$?

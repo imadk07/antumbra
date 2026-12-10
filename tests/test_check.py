@@ -24,6 +24,16 @@ def test_min_coverage_threshold() -> None:
     assert failed.failures == ["Coverage 60.0% is below the minimum 61.0%."]
 
 
+def test_min_common_coverage_ignores_one_off_paths() -> None:
+    result = coverage(6, {"b": 2, "c": 1, "d": 1})  # c and d are one-offs
+
+    assert result.coverage == pytest.approx(0.6)
+    assert run_check(result, min_common_coverage=0.75).passed  # 6 of 8 common runs
+    failed = run_check(result, min_common_coverage=0.8)
+    assert failed.failures == ["Common-path coverage 75.0% is below the minimum 80.0%."]
+    assert not run_check(coverage(0, {"b": 1}), min_common_coverage=0.1).passed
+
+
 def test_baseline_drop_and_new_gaps() -> None:
     before = coverage(8, {"b": 2})
     after = coverage(7, {"b": 2, "c": 1})

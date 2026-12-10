@@ -13,7 +13,7 @@ from pydantic import ValidationError
 
 from antumbra import __version__
 from antumbra.check import CheckOutcome, check_settings, run_check
-from antumbra.coverage import CoverageResult, compute_coverage
+from antumbra.coverage import DEFAULT_MIN_SHARE, CoverageResult, compute_coverage
 from antumbra.model import Run
 from antumbra.paths import ToolNames
 from antumbra.readers.otlp import (
@@ -71,6 +71,25 @@ EvalFilter = Annotated[
     ),
 ]
 Ngram = Annotated[int, typer.Option(min=1, help="Path detail level: tool-name n-gram size.")]
+Outcomes = Annotated[
+    bool,
+    typer.Option(
+        help="Mark failed steps in paths, e.g. 'search (error) > search', so a retry after "
+        "a failure is its own family."
+    ),
+]
+CollapseRepeats = Annotated[
+    bool,
+    typer.Option(help="Merge consecutive identical steps, so 'search > search' is 'search'."),
+]
+MinShare = Annotated[
+    float,
+    typer.Option(
+        min=0.0,
+        max=1.0,
+        help="Common paths: families with 2+ runs and at least this share of traffic.",
+    ),
+]
 Top = Annotated[int, typer.Option(min=1, help="Number of gaps to list.")]
 FormatOpt = Annotated[Format, typer.Option("--format", help="Output format.")]
 Save = Annotated[
@@ -185,11 +204,23 @@ def _analyze(
     max_file_size: int,
     trace_url: str | None,
     tool_names: ToolNames,
+    outcomes: bool,
+    collapse_repeats: bool,
+    min_share: float = DEFAULT_MIN_SHARE,
 ) -> CoverageResult:
     warnings: list[str] = []
     template = check_template(trace_url) if trace_url is not None else None
     prod_runs, eval_runs = inputs.read(max_file_size * MIB, warnings)
-    result = compute_coverage(prod_runs, eval_runs, ngram_n=ngram, top=top, tool_names=tool_names)
+    result = compute_coverage(
+        prod_runs,
+        eval_runs,
+        ngram_n=ngram,
+        top=top,
+        tool_names=tool_names,
+        outcomes=outcomes,
+        collapse_repeats=collapse_repeats,
+        min_share=min_share,
+    )
     if template is not None:
         result = with_trace_urls(result, template)
     return result.model_copy(update={"warnings": warnings + result.warnings})
@@ -225,6 +256,9 @@ def analyze(
     traces: Traces = None,
     eval_filter: EvalFilter = None,
     ngram: Ngram = 2,
+    outcomes: Outcomes = False,
+    collapse_repeats: CollapseRepeats = False,
+    min_share: MinShare = DEFAULT_MIN_SHARE,
     top: Top = 10,
     output_format: FormatOpt = Format.text,
     save: Save = None,
@@ -243,6 +277,9 @@ def analyze(
             max_file_size=max_file_size,
             trace_url=trace_url,
             tool_names=_tool_names(ignore_tool, rename_tool),
+            outcomes=outcomes,
+            collapse_repeats=collapse_repeats,
+            min_share=min_share,
         )
     )
     _save(result, save)
@@ -273,6 +310,14 @@ def check(
         float,
         typer.Option(min=0.0, max=1.0, help="With --baseline: largest allowed fall in coverage."),
     ] = 0.02,
+    min_common_coverage: Annotated[
+        float | None,
+        typer.Option(
+            min=0.0,
+            max=1.0,
+            help="Fail if coverage of the common paths (see --min-share) is below this share.",
+        ),
+    ] = None,
     max_new_gap: Annotated[
         float | None,
         typer.Option(
@@ -283,6 +328,9 @@ def check(
         ),
     ] = None,
     ngram: Ngram = 2,
+    outcomes: Outcomes = False,
+    collapse_repeats: CollapseRepeats = False,
+    min_share: MinShare = DEFAULT_MIN_SHARE,
     top: Top = 10,
     output_format: FormatOpt = Format.text,
     save: Save = None,
@@ -292,7 +340,9 @@ def check(
     rename_tool: RenameTool = None,
 ) -> None:
     """Like analyze, then exit 1 if coverage misses a threshold or fell from a baseline."""
-    _guard(lambda: check_settings(min_coverage, baseline is not None, max_new_gap))
+    _guard(
+        lambda: check_settings(min_coverage, baseline is not None, max_new_gap, min_common_coverage)
+    )
     base = _load_baseline(baseline) if baseline is not None else None
     inputs = Inputs(prod, evals, traces, eval_filter)
     full = _guard(
@@ -303,6 +353,9 @@ def check(
             max_file_size=max_file_size,
             trace_url=trace_url,
             tool_names=_tool_names(ignore_tool, rename_tool),
+            outcomes=outcomes,
+            collapse_repeats=collapse_repeats,
+            min_share=min_share,
         )
     )
     outcome = _guard(
@@ -312,6 +365,7 @@ def check(
             baseline=base,
             max_drop=max_drop,
             max_new_gap=max_new_gap,
+            min_common_coverage=min_common_coverage,
         )
     )
     result = full.model_copy(update={"gaps": full.gaps[:top]})
@@ -340,6 +394,8 @@ def suggest(
     traces: Traces = None,
     eval_filter: EvalFilter = None,
     ngram: Ngram = 2,
+    outcomes: Outcomes = False,
+    collapse_repeats: CollapseRepeats = False,
     top: Top = 10,
     output_format: Annotated[
         Format, typer.Option("--format", help="markdown (also for text) or json.")
@@ -359,6 +415,8 @@ def suggest(
             max_file_size=max_file_size,
             trace_url=trace_url,
             tool_names=_tool_names(ignore_tool, rename_tool),
+            outcomes=outcomes,
+            collapse_repeats=collapse_repeats,
         )
     )
     _warn(result)

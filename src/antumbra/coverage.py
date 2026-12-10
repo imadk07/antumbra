@@ -26,6 +26,7 @@ from antumbra.model import Run
 from antumbra.paths import AbstractPath, ToolNames, build_path, format_path
 
 MAX_EXAMPLES = 3
+DEFAULT_MIN_SHARE = 0.01
 SCHEMA_VERSION = 1
 Z_95 = 1.959963984540054  # two-sided 95% normal quantile
 
@@ -44,6 +45,7 @@ class Gap(BaseModel):
     prod_runs: int
     share: float
     runs_with_errors: int = 0
+    failing_tools: list[str] = []
     example_run_ids: list[str]
     example_urls: list[str] = []
 
@@ -54,6 +56,17 @@ class EvalOnlyFamily(BaseModel):
     family_id: str
     path: str
     eval_runs: int
+
+
+class CommonCoverage(BaseModel):
+    """Coverage of the families that carry real traffic: 2+ runs and at least ``min_share``."""
+
+    min_share: float
+    families: int
+    runs: int
+    coverage: float
+    ci_low: float
+    ci_high: float
 
 
 class CoverageResult(BaseModel):
@@ -70,6 +83,8 @@ class CoverageResult(BaseModel):
     ngram_n: int
     method: str
     tool_rules: list[str] = []
+    common: CommonCoverage | None = None
+    unseen_estimate: float | None = None
     gaps: list[Gap]
     uncovered_family_ids: list[str] = []
     eval_only: list[EvalOnlyFamily] = []
@@ -87,11 +102,22 @@ class _Family:
     run_ids: list[str] = field(default_factory=list[str])
     paths: Counter[AbstractPath] = field(default_factory=Counter[AbstractPath])
     runs_with_errors: int = 0
+    failing_tools: Counter[str] = field(default_factory=Counter[str])
 
-    def add(self, run: Run, path: AbstractPath) -> None:
+    def add(self, run: Run, path: AbstractPath, names: ToolNames | None = None) -> None:
         self.run_ids.append(run.run_id)
         self.paths[path] += 1
         self.runs_with_errors += any(s.status == "error" for s in run.steps)
+        failed = {
+            s.name if names is None else names.apply(s.name)
+            for s in run.steps
+            if s.status == "error" and s.kind in ("tool", "retriever")
+        }
+        self.failing_tools.update(name for name in failed if name is not None)
+
+    def most_failing_tools(self) -> list[str]:
+        """Tools with an error span, by the number of runs they failed in."""
+        return [name for name, _ in sorted(self.failing_tools.items(), key=lambda i: (-i[1], i[0]))]
 
     def representative(self) -> AbstractPath:
         """The most common exact path in the family; ties broken lexicographically."""
@@ -126,11 +152,25 @@ def compute_coverage(
     ngram_n: int = 2,
     top: int = 10,
     tool_names: ToolNames | None = None,
+    outcomes: bool = False,
+    collapse_repeats: bool = False,
+    min_share: float = DEFAULT_MIN_SHARE,
 ) -> CoverageResult:
+    """Coverage of ``prod`` by ``evals``.
+
+    Besides the overall share it reports ``common``: coverage of the families with
+    at least two runs and ``min_share`` of traffic, so a long tail of one-off paths
+    does not hide how well the frequent behaviour is tested. ``unseen_estimate`` is
+    the Good-Turing estimate of the share of production runs whose family has not
+    appeared in the sample at all: families seen once, divided by runs.
+    """
     if not prod:
         raise ValueError("no production runs")
 
-    eval_paths = [build_path(r, tool_names) for r in evals]
+    def path_of(run: Run) -> AbstractPath:
+        return build_path(run, tool_names, outcomes=outcomes, collapse_repeats=collapse_repeats)
+
+    eval_paths = [path_of(r) for r in evals]
     eval_families: dict[FamilyKey, _Family] = {}
     for run, path in zip(evals, eval_paths, strict=True):
         eval_families.setdefault(ngram_key(path, ngram_n), _Family()).add(run, path)
@@ -141,12 +181,12 @@ def compute_coverage(
     prod_has_tools = False
     prod_has_tool_spans = False
     for run in prod:
-        path = build_path(run, tool_names)
+        path = path_of(run)
         prod_has_tools = prod_has_tools or bool(path)
         prod_has_tool_spans = prod_has_tool_spans or bool(build_path(run))
         key = ngram_key(path, ngram_n)
         covered_runs += key in eval_keys
-        families.setdefault(key, _Family()).add(run, path)
+        families.setdefault(key, _Family()).add(run, path, tool_names)
 
     n = len(prod)
     ci_low, ci_high = wilson_interval(covered_runs, n)
@@ -165,6 +205,22 @@ def compute_coverage(
     elif not any(eval_paths):
         warnings.append(_no_tools_warning("eval"))
 
+    common_keys = [k for k, f in families.items() if len(f.run_ids) >= max(2, min_share * n)]
+    common_runs = sum(len(families[k].run_ids) for k in common_keys)
+    common: CommonCoverage | None = None
+    if common_runs:
+        common_covered = sum(len(families[k].run_ids) for k in common_keys if k in eval_keys)
+        low, high = wilson_interval(common_covered, common_runs)
+        common = CommonCoverage(
+            min_share=min_share,
+            families=len(common_keys),
+            runs=common_runs,
+            coverage=common_covered / common_runs,
+            ci_low=low,
+            ci_high=high,
+        )
+    singletons = sum(1 for f in families.values() if len(f.run_ids) == 1)
+
     gaps = sorted(
         (
             Gap(
@@ -174,6 +230,7 @@ def compute_coverage(
                 prod_runs=len(family.run_ids),
                 share=len(family.run_ids) / n,
                 runs_with_errors=family.runs_with_errors,
+                failing_tools=family.most_failing_tools(),
                 example_run_ids=family.run_ids[:MAX_EXAMPLES],
             )
             for key, family in families.items()
@@ -191,8 +248,10 @@ def compute_coverage(
         ci_low=ci_low,
         ci_high=ci_high,
         ngram_n=ngram_n,
-        method=method_name(ngram_n),
+        method=method_name(ngram_n, outcomes=outcomes, collapse_repeats=collapse_repeats),
         tool_rules=tool_names.rules() if tool_names is not None else [],
+        common=common,
+        unseen_estimate=singletons / n,
         gaps=gaps[:top],
         uncovered_family_ids=sorted(g.family_id for g in gaps),
         eval_only=sorted(

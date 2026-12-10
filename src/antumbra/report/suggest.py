@@ -16,8 +16,15 @@ class SuggestedCase(BaseModel):
     share: float
     prod_runs: int
     runs_with_errors: int
+    failing_tools: list[str]
+    needs_fault_injection: bool
     example_run_ids: list[str]
     example_urls: list[str]
+
+
+def _failure_driven(runs_with_errors: int, runs: int) -> bool:
+    """Most runs in the family had a failed step: an input alone will rarely reproduce it."""
+    return runs_with_errors * 2 > runs
 
 
 def suggested_cases(result: CoverageResult) -> list[SuggestedCase]:
@@ -28,6 +35,8 @@ def suggested_cases(result: CoverageResult) -> list[SuggestedCase]:
             share=gap.share,
             prod_runs=gap.prod_runs,
             runs_with_errors=gap.runs_with_errors,
+            failing_tools=gap.failing_tools,
+            needs_fault_injection=_failure_driven(gap.runs_with_errors, gap.prod_runs),
             example_run_ids=gap.example_run_ids,
             example_urls=gap.example_urls,
         )
@@ -53,6 +62,14 @@ def render_suggestions(result: CoverageResult) -> str:
             f"- [ ] **{case.share:.0%} of production runs** ({case.prod_runs:,} runs, "
             f"{case.runs_with_errors:,} with an error span): {tools}"
         )
+        if case.needs_fault_injection:
+            failing = ", ".join(escape(t) for t in case.failing_tools) or "a step"
+            target = "that tool" if len(case.failing_tools) <= 1 else "those tools"
+            lines.append(
+                f"  - Failure-driven: {case.runs_with_errors:,} of {case.prod_runs:,} runs had "
+                f"an error in {failing}. An input alone rarely reproduces this; make "
+                f"{target} fail in the eval harness (fault injection)."
+            )
         if case.example_urls:
             links = ", ".join(
                 f"[{escape(r)}](<{u}>)"
