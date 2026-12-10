@@ -10,6 +10,7 @@ The first public release, planned as `v0.1.0`.
 
 - `antumbra analyze`: traffic-weighted trajectory coverage with a 95% Wilson interval, the biggest uncovered path families with error counts and example runs, and eval-only families.
 - `antumbra check`: a CI gate on minimum coverage, common-path coverage, a drop against a saved baseline, or a new gap above a traffic share.
+- `antumbra doctor`: what was recognised in the traces and the path settings that suit them, each with the measurement behind it.
 - `antumbra suggest`: a checklist of eval cases to write, one per uncovered family; failure-driven gaps name the failing tools and recommend fault injection.
 - Common-path coverage (families with 2+ runs and `--min-share` of traffic) and a Good-Turing estimate of behaviour not yet seen.
 - `--group-by session` counts the traces of one conversation (`session.id` or `gen_ai.conversation.id`) as one run; the session id is hashed and never kept.
@@ -22,6 +23,7 @@ The first public release, planned as `v0.1.0`.
 
 ### Fixed during field tests
 
+- `--max-edits` no longer merges a failed call with its retry when `--outcomes` is on.
 - When no tool call is recognised in production traces, the report now says coverage was not measured, and `check` fails, instead of showing 100% (found on Codex's own telemetry, which has no tool-call spans).
 
 ### Documentation

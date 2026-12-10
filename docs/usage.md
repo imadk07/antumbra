@@ -16,9 +16,10 @@ Everything the [README](../README.md) leaves out: every command and option, exit
 | --- | --- |
 | `antumbra analyze` | The coverage report: runs, families, coverage with a 95% CI, the biggest gaps with example runs, and eval-only families. |
 | `antumbra check` | The same report, then exit `1` when a gate fails (see [Gate options](#gate-options-check)). |
+| `antumbra doctor` | What the traces contain and the path settings that suit them, each with the measurement behind it: spans read by kind, runs with no tool call, tools no eval calls, how often runs retry a failed tool or repeat a working one, the share of one-off paths, coverage under each path setting, and recommended options. Run it first on new traces, or when the report warns that coverage depends on path settings. |
 | `antumbra suggest` | The eval cases to write next, as a Markdown checklist or JSON: one per uncovered family, with its tool sequence, traffic share and example runs. When most of a family's runs had a failed step, it names the failing tools and says to inject that fault in the eval harness, since no input alone will reproduce it. |
 
-All three take the same inputs and path options.
+All four take the same inputs; `doctor` takes `--ignore-tool` and `--rename-tool` but no other path options, since choosing those is its job.
 
 ## Options
 
@@ -38,7 +39,7 @@ All three take the same inputs and path options.
 | `--ngram N` | Default `2`. Paths are compared as bags of tool-name n-grams. `1` groups runs by which tools ran (and how often); `2` also distinguishes order and retries. |
 | `--outcomes` | Mark failed steps, so `search (error) > search` (a retry after a failure) is a different family from `search > search` (two calls that both worked). |
 | `--collapse-repeats` | Merge consecutive identical steps, so `search > search` counts as `search`. On its own it also merges a failed call with its retry, which can hide failure paths; use it with `--outcomes`. |
-| `--max-edits N` | Default `0`. Merge families whose paths differ by at most `N` inserted or deleted steps (a different tool in the same place counts as two), so near-identical paths stop splitting the long tail. Families are taken largest first; each joins the largest group whose leading path is within `N` edits, or leads a new group. Only leaders are compared, so near matches cannot chain. |
+| `--max-edits N` | Default `0`. Merge families whose paths differ by at most `N` inserted or deleted steps (a different tool in the same place counts as two), so near-identical paths stop splitting the long tail. Families are taken largest first; each joins the largest group whose leading path is within `N` edits, or leads a new group. Only leaders are compared, so near matches cannot chain. With `--outcomes`, paths whose failed steps differ are never merged. |
 | `--ignore-tool GLOB` | Leave out matching tools, e.g. `debug_*`. Repeatable. |
 | `--rename-tool GLOB=NAME` | Rename matching tools, e.g. `search_v*=search`. Repeatable; the first matching rule wins. |
 | `--min-share SHARE` | Default `0.01`. Common paths are families with 2+ runs and at least this share of traffic (`analyze` and `check`). |

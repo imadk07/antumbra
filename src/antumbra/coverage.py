@@ -24,7 +24,7 @@ from pydantic import BaseModel
 
 from antumbra.families import FamilyKey, edit_distance, method_name, ngram_key
 from antumbra.model import Run
-from antumbra.paths import AbstractPath, ToolNames, build_path, format_path
+from antumbra.paths import ERROR_MARK, AbstractPath, ToolNames, build_path, format_path
 
 MAX_EXAMPLES = 3
 STABILITY_RESAMPLES = 200
@@ -169,7 +169,9 @@ def _merge_near_paths(
     Production families are taken largest first; each joins the first (largest)
     group whose leader's path is within ``max_edits`` of its own, or leads a new
     group. Only leaders are compared, so near matches cannot chain. Eval families
-    join production groups the same way, or stay on their own.
+    join production groups the same way, or stay on their own. Paths whose failed
+    steps differ (with ``--outcomes``) are never merged, so a retry after a failure
+    does not fold into the path where the tool worked.
     """
 
     def order(item: tuple[FamilyKey, _Family]) -> tuple[int, str]:
@@ -184,6 +186,7 @@ def _merge_near_paths(
                 key
                 for key, lead in leaders
                 if abs(len(lead) - len(path)) <= max_edits
+                and _failed_steps(lead) == _failed_steps(path)
                 and edit_distance(lead, path) <= max_edits
             ),
             None,
@@ -201,6 +204,10 @@ def _merge_near_paths(
         leader = leader_for(family.representative()) or key
         merged_evals.setdefault(leader, _Family()).merge(family)
     return merged, merged_evals
+
+
+def _failed_steps(path: AbstractPath) -> AbstractPath:
+    return tuple(step for step in path if step.endswith(ERROR_MARK))
 
 
 def wilson_interval(successes: int, n: int, z: float = Z_95) -> tuple[float, float]:

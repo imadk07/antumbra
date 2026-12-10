@@ -13,6 +13,7 @@ from pydantic import ValidationError
 from antumbra import __version__
 from antumbra.check import CheckOutcome, check_settings, run_check
 from antumbra.coverage import DEFAULT_MIN_SHARE, CoverageResult, compute_coverage
+from antumbra.doctor import diagnose, render_diagnosis
 from antumbra.model import Run
 from antumbra.paths import ToolNames
 from antumbra.readers.otlp import (
@@ -472,3 +473,32 @@ def suggest(
         typer.echo(json.dumps(cases, indent=2, ensure_ascii=False))
     else:
         typer.echo(render_suggestions(result))
+
+
+@app.command()
+def doctor(
+    prod: Prod = None,
+    evals: Evals = None,
+    traces: Traces = None,
+    eval_filter: EvalFilter = None,
+    group_by: GroupByOpt = GroupBy.trace,
+    output_format: Annotated[
+        Format, typer.Option("--format", help="text (also for markdown) or json.")
+    ] = Format.text,
+    max_file_size: MaxFileSize = DEFAULT_MAX_FILE_BYTES // MIB,
+    ignore_tool: IgnoreTool = None,
+    rename_tool: RenameTool = None,
+) -> None:
+    """What was recognised in the traces, and the path settings that suit them, with reasons."""
+    inputs = Inputs(prod, evals, traces, eval_filter, group_by)
+    warnings: list[str] = []
+
+    def run() -> str:
+        prod_runs, eval_runs = inputs.read(max_file_size * MIB, warnings)
+        d = diagnose(prod_runs, eval_runs, _tool_names(ignore_tool, rename_tool))
+        return d.model_dump_json(indent=2) if output_format is Format.json else render_diagnosis(d)
+
+    report = _guard(run)
+    for warning in warnings:
+        typer.echo(f"warning: {warning}", err=True)
+    typer.echo(report)
