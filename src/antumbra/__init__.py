@@ -14,13 +14,17 @@ from antumbra.check import CheckOutcome, run_check
 from antumbra.coverage import (
     CommonCoverage,
     CoverageResult,
+    CoveredFamily,
     EvalOnlyFamily,
     Gap,
     RunFamily,
+    SettingsRange,
     compute_coverage,
     run_families,
 )
+from antumbra.doctor import Diagnosis, diagnose
 from antumbra.model import Run, Step
+from antumbra.outcomes import OutcomeRule, apply_labels, parse_outcome, read_labels
 from antumbra.paths import ToolNames
 from antumbra.readers.otlp import TraceReadError, read_runs, split_runs
 from antumbra.report.markdown import render_markdown
@@ -30,15 +34,23 @@ __all__ = [
     "CheckOutcome",
     "CommonCoverage",
     "CoverageResult",
+    "CoveredFamily",
+    "Diagnosis",
     "EvalOnlyFamily",
     "Gap",
+    "OutcomeRule",
     "Run",
     "RunFamily",
+    "SettingsRange",
     "Step",
     "ToolNames",
     "TraceReadError",
     "__version__",
+    "apply_labels",
     "compute_coverage",
+    "diagnose",
+    "parse_outcome",
+    "read_labels",
     "read_runs",
     "render_markdown",
     "render_summary",

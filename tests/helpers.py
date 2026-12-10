@@ -3,11 +3,14 @@
 from antumbra.model import Run, Step, StepKind
 
 
-def make_run(run_id: str, tools: list[str], *, with_llm: bool = True) -> Run:
+def make_run(
+    run_id: str, tools: list[str], *, with_llm: bool = True, failed: frozenset[int] = frozenset()
+) -> Run:
+    """A run calling ``tools`` in order; tool calls whose index is in ``failed`` have an error."""
     steps: list[Step] = []
     t = 0
 
-    def add(kind: StepKind, name: str) -> None:
+    def add(kind: StepKind, name: str, error: bool = False) -> None:
         nonlocal t
         steps.append(
             Step(
@@ -17,7 +20,7 @@ def make_run(run_id: str, tools: list[str], *, with_llm: bool = True) -> Run:
                 name=name,
                 start_ns=t,
                 end_ns=t + 1,
-                status="ok",
+                status="error" if error else "ok",
             )
         )
         t += 10
@@ -25,6 +28,6 @@ def make_run(run_id: str, tools: list[str], *, with_llm: bool = True) -> Run:
     add("agent", "agent")
     if with_llm:
         add("llm", "llm")
-    for tool in tools:
-        add("tool", tool)
+    for i, tool in enumerate(tools):
+        add("tool", tool, i in failed)
     return Run(run_id=run_id, source="test", steps=tuple(steps))

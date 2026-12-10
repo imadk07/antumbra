@@ -2,6 +2,7 @@ import pytest
 from helpers import make_run
 
 from antumbra.coverage import compute_coverage, run_families
+from antumbra.model import Run
 from antumbra.paths import ToolNames
 
 
@@ -28,7 +29,12 @@ def test_hand_worked_example() -> None:
     assert result.ci_high == pytest.approx(0.8318, abs=1e-4)
     assert result.ci_method == "wilson"
     assert result.method == "tool-ngram-bag(n=2)"
-    assert result.warnings == []
+    # Collapsing repeats or merging near paths folds b into a: 60% becomes 90%, worth a warning.
+    assert result.settings_range is not None
+    assert (result.settings_range.low, result.settings_range.high) == pytest.approx((0.6, 0.9))
+    moved = {v.setting for v in result.settings_range.variants if v.coverage != result.coverage}
+    assert moved == {"--collapse-repeats", "--max-edits 1"}
+    assert len(result.warnings) == 1 and "from 60% to 90%" in result.warnings[0]
     # common families: a (6 runs) and b (3); c is a one-off. Good-Turing: 1 singleton / 10 runs
     assert result.common is not None
     assert (result.common.families, result.common.runs) == (2, 9)
@@ -144,3 +150,44 @@ def test_max_edits_merges_near_paths_into_the_largest_family_without_chaining() 
     assert near.method == "tool-ngram-bag(n=2, max-edits=1)"
     by_run = {r.run_id: r.covered for r in run_families(prod, evals, max_edits=1)}
     assert sum(by_run.values()) == 7 and not by_run["c0"]
+
+
+def test_gap_stability_separates_a_real_gap_from_one_off_noise() -> None:
+    prod = [make_run(f"big{i}", ["refund"]) for i in range(40)] + [
+        make_run(f"one{i}", ["search"] * (i + 2)) for i in range(8)
+    ]
+
+    result = compute_coverage(prod, [], top=3)
+
+    big, *one_offs = result.gaps
+    assert big.path == "refund" and big.stability == 1.0
+    # Eight one-off families compete for two places: each keeps its place far less often.
+    assert all(g.stability is not None and g.stability < 0.5 for g in one_offs)
+    # Same input, same answer: the resampling is seeded.
+    assert compute_coverage(prod, [], top=3).gaps == result.gaps
+
+
+def test_covered_paths_that_fail_in_production_and_thin_coverage_are_flagged() -> None:
+    def runs(prefix: str, tools: list[str], n: int, failures: int) -> list[Run]:
+        return [
+            make_run(f"{prefix}{i}", tools).model_copy(update={"failed": i < failures})
+            for i in range(n)
+        ]
+
+    prod = (
+        runs("track", ["track"], 10, 6)  # covered by one eval, fails 6 of 10
+        + runs("lookup", ["lookup"], 30, 1)  # covered by three evals, fails at about average
+        + runs("refund", ["refund"], 10, 1)  # uncovered
+    )
+    evals = [make_run("e0", ["track"])] + [make_run(f"e{i}", ["lookup"]) for i in range(1, 4)]
+
+    result = compute_coverage(prod, evals)
+
+    assert (result.labelled_runs, result.failed_runs) == (50, 8)
+    (failing,) = result.covered_failing
+    assert (failing.path, failing.failed_runs, failing.labelled_runs) == ("track", 6, 10)
+    assert failing.failure_ci_low is not None and failing.failure_ci_low > 8 / 50
+    assert failing.example_run_ids == ["track0", "track1", "track2"]  # failed runs first
+    # Thin: 5%+ of traffic and fewer than 3 eval runs. lookup has three, so it is not thin.
+    assert [f.path for f in result.thin] == ["track"]
+    assert [(g.path, g.failed_runs) for g in result.gaps] == [("refund", 1)]

@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import TextIO, cast
 
 from antumbra.model import Run, Step, StepKind
+from antumbra.outcomes import OutcomeRule
 
 TRACE_SUFFIXES = (".json", ".jsonl", ".json.gz", ".jsonl.gz")
 STDIN = Path("-")
@@ -102,6 +103,7 @@ def read_runs(
     max_file_bytes: int = DEFAULT_MAX_FILE_BYTES,
     warnings: list[str] | None = None,
     by_session: bool = False,
+    outcome: OutcomeRule | None = None,
 ) -> list[Run]:
     """Read every run under ``path``: a file, ``-`` for stdin, or a directory walked recursively.
 
@@ -110,9 +112,10 @@ def read_runs(
     own run). A session run's id is ``session-`` and a hash of the session id,
     which is never kept. A ``.json`` file larger than ``max_file_bytes`` is only
     read as JSON Lines, never whole. Structural warnings (no trace text) are
-    appended to ``warnings``.
+    appended to ``warnings``. With ``outcome``, a run's ``failed`` is set from
+    the numeric or boolean attribute it names; the value itself is not kept.
     """
-    runs, _ = _read(path, max_file_bytes, warnings, None, by_session)
+    runs, _ = _read(path, max_file_bytes, warnings, None, by_session, outcome)
     return runs
 
 
@@ -123,13 +126,14 @@ def split_runs(
     max_file_bytes: int = DEFAULT_MAX_FILE_BYTES,
     warnings: list[str] | None = None,
     by_session: bool = False,
+    outcome: OutcomeRule | None = None,
 ) -> tuple[list[Run], list[Run]]:
     """Read ``path`` and split it into (production, eval) runs.
 
     A run is an eval run when any of its spans, or a span's resource, has the
     attribute ``match = (key, value)``. Attribute values are compared, never kept.
     """
-    runs, matched = _read(path, max_file_bytes, warnings, match, by_session)
+    runs, matched = _read(path, max_file_bytes, warnings, match, by_session, outcome)
     evals = [r for r in runs if r.run_id in matched]
     return [r for r in runs if r.run_id not in matched], evals
 
@@ -140,8 +144,10 @@ def _read(
     warnings: list[str] | None,
     match: AttrMatch | None,
     by_session: bool = False,
+    outcome: OutcomeRule | None = None,
 ) -> tuple[list[Run], set[str]]:
     grouped: dict[str, tuple[str, dict[str, Step]]] = {}
+    failed: dict[str, bool] = {}  # trace id -> any span failed, for traces with the attribute
     matched: set[str] = set()
     session_of: dict[str, str] = {}
     duplicates = 0
@@ -154,6 +160,8 @@ def _read(
                     session = _session_run_id(raw)
                     if session is not None:
                         session_of[trace_id] = session
+                if outcome is not None and (verdict := _outcome(raw, outcome)) is not None:
+                    failed[trace_id] = failed.get(trace_id, False) or verdict
                 if resource_match or (match is not None and _has_attr(raw, match)):
                     matched.add(_clean(trace_id))
                 _, steps = grouped.setdefault(trace_id, (source, {}))
@@ -169,9 +177,12 @@ def _read(
     # The unit of a run: its session when grouping by session, else its trace.
     units: dict[str, tuple[str, list[Step]]] = {}
     unit_matched: set[str] = set()
+    unit_failed: dict[str, bool] = {}
     for trace_id, (source, steps) in grouped.items():
         unit = session_of.get(trace_id) or _clean(trace_id)
         units.setdefault(unit, (source, []))[1].extend(steps.values())
+        if trace_id in failed:
+            unit_failed[unit] = unit_failed.get(unit, False) or failed[trace_id]
         if _clean(trace_id) in matched:
             unit_matched.add(unit)
     runs = [
@@ -179,6 +190,7 @@ def _read(
             run_id=unit,
             source=source,
             steps=tuple(sorted(steps, key=lambda s: (s.start_ns, s.end_ns, s.span_id))),
+            failed=unit_failed.get(unit),
         )
         for unit, (source, steps) in units.items()
     ]
@@ -395,6 +407,31 @@ def _has_attr(obj: JsonObj, match: AttrMatch) -> bool:
             if raw is not None and str(raw) == expected:
                 return True
     return False
+
+
+def _outcome(raw: JsonObj, rule: OutcomeRule) -> bool | None:
+    """Whether the span's ``rule.key`` attribute means failure; None if absent or not a number
+    or boolean. String values are never decoded."""
+    for attr in _list(raw, "attributes"):
+        if attr.get("key") != rule.key:
+            continue
+        value = attr.get("value")
+        if not isinstance(value, dict):
+            return None
+        typed = cast(JsonObj, value)
+        flag = typed.get("boolValue")
+        if isinstance(flag, bool):
+            return rule.failed(flag)
+        for kind in ("intValue", "doubleValue"):
+            number = typed.get(kind)
+            if isinstance(number, bool) or number is None:
+                continue
+            try:
+                return rule.failed(float(cast(str | int | float, number)))
+            except (TypeError, ValueError):
+                return None
+        return None
+    return None
 
 
 def _structural_attrs(obj: JsonObj) -> dict[str, str]:

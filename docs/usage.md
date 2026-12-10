@@ -16,9 +16,10 @@ Everything the [README](../README.md) leaves out: every command and option, exit
 | --- | --- |
 | `antumbra analyze` | The coverage report: runs, families, coverage with a 95% CI, the biggest gaps with example runs, and eval-only families. |
 | `antumbra check` | The same report, then exit `1` when a gate fails (see [Gate options](#gate-options-check)). |
-| `antumbra suggest` | The eval cases to write next, as a Markdown checklist or JSON: one per uncovered family, with its tool sequence, traffic share and example runs. When most of a family's runs had a failed step, it names the failing tools and says to inject that fault in the eval harness, since no input alone will reproduce it. |
+| `antumbra doctor` | What the traces contain and the path settings that suit them, each with the measurement behind it: spans read by kind, runs with no tool call, tools no eval calls, how often runs retry a failed tool or repeat a working one, the share of one-off paths, coverage under each path setting, and recommended options. Run it first on new traces, or when the report warns that coverage depends on path settings. |
+| `antumbra suggest` | The eval cases to write next, as a Markdown checklist or JSON, most actionable first: covered paths that fail in production (with outcomes; write cases from the failed runs), uncovered families (one case each; when most runs had a failed step it names the failing tools and says to inject that fault in the eval harness, since no input alone will reproduce it), and thinly covered paths (add cases that vary the inputs). Each JSON item has a `kind`: `failing`, `uncovered` or `thin`. |
 
-All three take the same inputs and path options.
+All four take the same inputs; `doctor` takes `--ignore-tool` and `--rename-tool` but no other path options, since choosing those is its job.
 
 ## Options
 
@@ -38,12 +39,22 @@ All three take the same inputs and path options.
 | `--ngram N` | Default `2`. Paths are compared as bags of tool-name n-grams. `1` groups runs by which tools ran (and how often); `2` also distinguishes order and retries. |
 | `--outcomes` | Mark failed steps, so `search (error) > search` (a retry after a failure) is a different family from `search > search` (two calls that both worked). |
 | `--collapse-repeats` | Merge consecutive identical steps, so `search > search` counts as `search`. On its own it also merges a failed call with its retry, which can hide failure paths; use it with `--outcomes`. |
-| `--max-edits N` | Default `0`. Merge families whose paths differ by at most `N` inserted or deleted steps (a different tool in the same place counts as two), so near-identical paths stop splitting the long tail. Families are taken largest first; each joins the largest group whose leading path is within `N` edits, or leads a new group. Only leaders are compared, so near matches cannot chain. |
+| `--max-edits N` | Default `0`. Merge families whose paths differ by at most `N` inserted or deleted steps (a different tool in the same place counts as two), so near-identical paths stop splitting the long tail. Families are taken largest first; each joins the largest group whose leading path is within `N` edits, or leads a new group. Only leaders are compared, so near matches cannot chain. With `--outcomes`, paths whose failed steps differ are never merged. |
 | `--ignore-tool GLOB` | Leave out matching tools, e.g. `debug_*`. Repeatable. |
 | `--rename-tool GLOB=NAME` | Rename matching tools, e.g. `search_v*=search`. Repeatable; the first matching rule wins. |
 | `--min-share SHARE` | Default `0.01`. Common paths are families with 2+ runs and at least this share of traffic (`analyze` and `check`). |
 
-Path detail can move the coverage number a lot. Try the report with and without these options before choosing a gate.
+Path detail can move the coverage number a lot. Every report shows how far (the *Across path settings* line), and warns when the spread is over 15 points.
+
+### Outcomes and depth
+
+Coverage says whether an eval takes a path, not whether it tries the inputs that break it. These options look further, without judging any text.
+
+| Option | Meaning |
+| --- | --- |
+| `--outcome RULE` | Which production runs failed, from a span attribute you already record, such as user feedback, a score from your eval platform or an escalation flag: `KEY<NUMBER`, `KEY<=NUMBER`, `KEY>NUMBER`, `KEY>=NUMBER`, `KEY=NUMBER`, `KEY!=NUMBER`, `KEY=true` or `KEY=false`. Examples: `'feedback.score<0.5'`, `'escalated=true'`. A run fails when any of its spans matches; a run with no span carrying the attribute as a number or boolean is unlabelled. String values are never read, and only pass or fail is kept. |
+| `--labels FILE` | Which production runs failed, from JSON Lines: `{"run_id": "<trace id>", "failed": true}`. Wins over `--outcome`. Ids that match no run are counted in a warning. |
+| `--thin-share SHARE`, `--min-cases N` | Defaults `0.05` and `3`. A covered family is *thinly covered* when it carries at least `SHARE` of traffic and has fewer than `N` eval runs. Repeated runs of one eval case count separately. |
 
 ### Output
 
@@ -73,6 +84,7 @@ Path families found: 8 (5 covered by evals)
 Trajectory coverage: 68% (95% CI 66 to 70%)
 Common paths coverage: 68% (95% CI 66 to 70%), 2,000 runs in 8 families with 2+ runs and 1%+ of traffic
 Not yet seen: an estimated 0% of production runs follow paths this sample has not shown (Good-Turing)
+Across path settings: 64% to 90% (--max-edits 1 moves it most, to 90%)
 Biggest gaps (share of production traffic, 0 eval cases):
   1. 14%  lookup_order > lookup_order > ask_user
           289 runs, 289 with an error span. Examples: prod-00004, prod-00008
@@ -81,7 +93,11 @@ Biggest gaps (share of production traffic, 0 eval cases):
 - **Trajectory coverage**: the share of production runs whose path family has at least one eval run, with a Wilson score 95% interval.
 - **Common paths coverage**: the same, counting only families with 2+ runs and `--min-share` of traffic. Real agents produce a long tail of one-off paths that pulls the overall number down; this line shows how well the frequent behaviour is tested.
 - **Not yet seen**: the Good-Turing estimate of behaviour the sample has not shown at all, i.e. the share of runs whose path appeared exactly once. It is an estimate, not a measurement. In the [validation study](validation.md) it matched held-out data on average, but a single sample of 75 runs was typically about 6 points off.
-- **Biggest gaps**: uncovered families, largest first, with how many of their runs had an error span and example run ids (trace ids) to open in your tracing tool.
+- **Across path settings**: coverage recomputed with one path setting changed at a time (`--ngram` 1, 2 and 3, `--outcomes` on or off, `--collapse-repeats` on or off, `--max-edits` 0 or 1), and the change that moves it most. A wide range means the headline number depends on how paths are defined; pick the setting that matches what you mean by "the same behaviour" before gating on it. A spread over 15 points also prints a warning. In JSON: `settings_range`.
+- **Biggest gaps**: uncovered families, largest first, with how many of their runs had an error span and example run ids (trace ids) to open in your tracing tool. Each gap is resampled 200 times (a seeded Poisson bootstrap of production runs): when it stays in the top `--top` in fewer than 80% of resamples, the report says its place in the list is uncertain, so a small gap that only made the list by chance is not mistaken for a priority. In JSON: `stability`.
+- **Production outcomes** (with `--outcome` or `--labels`): how many labelled production runs failed. Each gap also shows its failed runs.
+- **Covered but failing in production** (with outcomes): covered families whose failure rate is above the overall rate even at the low end of its 95% Wilson interval. The eval takes the path but probably does not try the inputs that fail; the failed runs are listed first. In JSON: `covered_failing`.
+- **Thinly covered**: covered families with `--thin-share` of traffic and fewer than `--min-cases` eval runs. In JSON: `thin`.
 - **Eval-only families**: eval paths that no production run takes, listed when present.
 
 If no tool spans are recognised, or no eval runs are found, a warning goes to stderr instead of a silently misleading number.
@@ -123,6 +139,9 @@ The action runs `check` (or `analyze` when no gate is set), writes the Markdown 
 | `ngram` | `2` | Path detail level. |
 | `outcomes`, `collapse-repeats` | `false` | Set to `"true"` to enable. |
 | `max-edits` | `0` | Merge families within this many steps of each other. |
+| `outcome` | | Which production runs failed, from a span attribute, e.g. `feedback.score<0.5`. |
+| `labels` | | Which production runs failed, from a JSON Lines file. |
+| `thin-share`, `min-cases` | `0.05`, `3` | When a covered family counts as thinly covered. |
 | `top` | `10` | Number of gaps listed. |
 | `trace-url` | | Link template containing `{run_id}`. |
 
@@ -153,7 +172,18 @@ from antumbra import run_families
 covered = {r.run_id: r.covered for r in run_families(prod_runs, eval_runs, outcomes=True)}
 ```
 
-Exported: `read_runs`, `split_runs`, `compute_coverage`, `run_families`, `run_check`, `render_summary`, `render_markdown`, and the `CoverageResult`, `CommonCoverage`, `RunFamily`, `Gap`, `EvalOnlyFamily`, `CheckOutcome`, `Run`, `Step` and `ToolNames` models. The package is typed (`py.typed`), and `python -m antumbra` works like the `antumbra` command. The JSON result has a `schema_version` field, which changes when the format does, and stable `family_id`s, so results can be diffed across runs.
+Or let Antumbra do the comparison: give production runs an outcome and read `covered_failing` and `thin` from the result.
+
+```python
+from antumbra import apply_labels, parse_outcome, read_labels
+
+prod = read_runs(Path("traces/prod"), outcome=parse_outcome("feedback.score<0.5"))
+prod = apply_labels(prod, read_labels(Path("labels.jsonl")))  # optional; wins over the attribute
+result = compute_coverage(prod, read_runs(Path("traces/evals")))
+print([(f.path, f.failed_runs, f.labelled_runs) for f in result.covered_failing])
+```
+
+Exported: `read_runs`, `split_runs`, `compute_coverage`, `run_families`, `run_check`, `diagnose`, `parse_outcome`, `read_labels`, `apply_labels`, `render_summary`, `render_markdown`, and the `CoverageResult`, `CommonCoverage`, `CoveredFamily`, `SettingsRange`, `RunFamily`, `Gap`, `EvalOnlyFamily`, `CheckOutcome`, `Diagnosis`, `OutcomeRule`, `Run`, `Step` and `ToolNames` models. The package is typed (`py.typed`), and `python -m antumbra` works like the `antumbra` command. The JSON result has a `schema_version` field, which changes when the format does, and stable `family_id`s, so results can be diffed across runs.
 
 ## Getting traces in
 

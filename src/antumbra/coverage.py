@@ -15,6 +15,7 @@ not 100% to 100%.
 import hashlib
 import json
 import math
+import random
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -23,9 +24,14 @@ from pydantic import BaseModel
 
 from antumbra.families import FamilyKey, edit_distance, method_name, ngram_key
 from antumbra.model import Run
-from antumbra.paths import AbstractPath, ToolNames, build_path, format_path
+from antumbra.paths import ERROR_MARK, AbstractPath, ToolNames, build_path, format_path
 
 MAX_EXAMPLES = 3
+STABILITY_RESAMPLES = 200
+STABLE = 0.8  # a gap in the top list in at least this share of resamples is stable
+SETTINGS_RANGE_WARN = 0.15  # warn when other path settings move coverage more than this
+DEFAULT_THIN_SHARE = 0.05  # covered families with this share of traffic or more...
+DEFAULT_MIN_CASES = 3  # ...and fewer eval runs than this are thinly covered
 DEFAULT_MIN_SHARE = 0.01
 SCHEMA_VERSION = 1
 Z_95 = 1.959963984540054  # two-sided 95% normal quantile
@@ -47,7 +53,28 @@ class Gap(BaseModel):
     share: float
     runs_with_errors: int = 0
     failing_tools: list[str] = []
+    labelled_runs: int = 0
+    failed_runs: int = 0
+    stability: float | None = None
     example_run_ids: list[str]
+    example_urls: list[str] = []
+
+
+class CoveredFamily(BaseModel):
+    """A covered production family that needs more attention: thin, or failing in production."""
+
+    family_id: str
+    path: str
+    tools: list[str] = []
+    prod_runs: int
+    share: float
+    eval_runs: int
+    labelled_runs: int = 0
+    failed_runs: int = 0
+    failure_rate: float | None = None
+    failure_ci_low: float | None = None
+    failure_ci_high: float | None = None
+    example_run_ids: list[str] = []
     example_urls: list[str] = []
 
 
@@ -70,6 +97,25 @@ class CommonCoverage(BaseModel):
     ci_high: float
 
 
+class SettingVariant(BaseModel):
+    """Coverage with one path setting changed from the one in use."""
+
+    setting: str
+    coverage: float
+
+
+class SettingsRange(BaseModel):
+    """How coverage moves when one path setting at a time is changed."""
+
+    low: float
+    high: float
+    variants: list[SettingVariant]
+
+    def biggest(self, coverage: float) -> SettingVariant | None:
+        """The variant that moves coverage furthest from ``coverage``."""
+        return max(self.variants, key=lambda v: abs(v.coverage - coverage), default=None)
+
+
 class CoverageResult(BaseModel):
     schema_version: int = SCHEMA_VERSION
     prod_runs: int
@@ -88,6 +134,13 @@ class CoverageResult(BaseModel):
     tool_rules: list[str] = []
     common: CommonCoverage | None = None
     unseen_estimate: float | None = None
+    settings_range: SettingsRange | None = None
+    labelled_runs: int = 0
+    failed_runs: int = 0
+    thin_share: float = DEFAULT_THIN_SHARE
+    min_cases: int = DEFAULT_MIN_CASES
+    thin: list[CoveredFamily] = []
+    covered_failing: list[CoveredFamily] = []
     gaps: list[Gap]
     uncovered_family_ids: list[str] = []
     eval_only: list[EvalOnlyFamily] = []
@@ -106,9 +159,14 @@ class _Family:
     paths: Counter[AbstractPath] = field(default_factory=Counter[AbstractPath])
     runs_with_errors: int = 0
     failing_tools: Counter[str] = field(default_factory=Counter[str])
+    labelled: int = 0
+    failed_run_ids: list[str] = field(default_factory=list[str])
 
     def add(self, run: Run, path: AbstractPath, names: ToolNames | None = None) -> None:
         self.run_ids.append(run.run_id)
+        self.labelled += run.failed is not None
+        if run.failed:
+            self.failed_run_ids.append(run.run_id)
         self.paths[path] += 1
         self.runs_with_errors += any(s.status == "error" for s in run.steps)
         failed = {
@@ -123,6 +181,8 @@ class _Family:
         self.paths.update(other.paths)
         self.runs_with_errors += other.runs_with_errors
         self.failing_tools.update(other.failing_tools)
+        self.labelled += other.labelled
+        self.failed_run_ids.extend(other.failed_run_ids)
 
     def most_failing_tools(self) -> list[str]:
         """Tools with an error span, by the number of runs they failed in."""
@@ -144,7 +204,9 @@ def _merge_near_paths(
     Production families are taken largest first; each joins the first (largest)
     group whose leader's path is within ``max_edits`` of its own, or leads a new
     group. Only leaders are compared, so near matches cannot chain. Eval families
-    join production groups the same way, or stay on their own.
+    join production groups the same way, or stay on their own. Paths whose failed
+    steps differ (with ``--outcomes``) are never merged, so a retry after a failure
+    does not fold into the path where the tool worked.
     """
 
     def order(item: tuple[FamilyKey, _Family]) -> tuple[int, str]:
@@ -159,6 +221,7 @@ def _merge_near_paths(
                 key
                 for key, lead in leaders
                 if abs(len(lead) - len(path)) <= max_edits
+                and _failed_steps(lead) == _failed_steps(path)
                 and edit_distance(lead, path) <= max_edits
             ),
             None,
@@ -176,6 +239,10 @@ def _merge_near_paths(
         leader = leader_for(family.representative()) or key
         merged_evals.setdefault(leader, _Family()).merge(family)
     return merged, merged_evals
+
+
+def _failed_steps(path: AbstractPath) -> AbstractPath:
+    return tuple(step for step in path if step.endswith(ERROR_MARK))
 
 
 def wilson_interval(successes: int, n: int, z: float = Z_95) -> tuple[float, float]:
@@ -285,6 +352,137 @@ def run_families(
     )
 
 
+def _neighbour_settings(
+    ngram_n: int, outcomes: bool, collapse_repeats: bool, max_edits: int
+) -> list[tuple[str, dict[str, int | bool]]]:
+    """Each other reasonable value of one path setting, with a label naming the change."""
+    current: dict[str, int | bool] = {
+        "ngram_n": ngram_n,
+        "outcomes": outcomes,
+        "collapse_repeats": collapse_repeats,
+        "max_edits": max_edits,
+    }
+    changes: list[tuple[str, dict[str, int | bool]]] = [
+        (f"--ngram {n}", {"ngram_n": n}) for n in (1, 2, 3) if n != ngram_n
+    ]
+    changes.append(
+        ("without --outcomes", {"outcomes": False})
+        if outcomes
+        else ("--outcomes", {"outcomes": True})
+    )
+    changes.append(
+        ("without --collapse-repeats", {"collapse_repeats": False})
+        if collapse_repeats
+        else ("--collapse-repeats", {"collapse_repeats": True})
+    )
+    changes.append(
+        ("--max-edits 0", {"max_edits": 0}) if max_edits else ("--max-edits 1", {"max_edits": 1})
+    )
+    return [(label, current | change) for label, change in changes]
+
+
+def _settings_range(
+    prod: Sequence[Run],
+    evals: Sequence[Run],
+    coverage: float,
+    tool_names: ToolNames | None,
+    current: tuple[int, bool, bool, int],
+) -> SettingsRange:
+    variants: list[SettingVariant] = []
+    for label, opts in _neighbour_settings(*current):
+        groups = _group(
+            prod,
+            evals,
+            ngram_n=int(opts["ngram_n"]),
+            tool_names=tool_names,
+            outcomes=bool(opts["outcomes"]),
+            collapse_repeats=bool(opts["collapse_repeats"]),
+            max_edits=int(opts["max_edits"]),
+        )
+        covered = sum(len(f.run_ids) for k, f in groups.families.items() if k in groups.eval_keys)
+        variants.append(SettingVariant(setting=label, coverage=covered / len(prod)))
+    shares = [coverage, *(v.coverage for v in variants)]
+    return SettingsRange(low=min(shares), high=max(shares), variants=variants)
+
+
+def _poisson(rng: random.Random, lam: float) -> int:
+    """A Poisson draw: exact for small means, normal approximation above 30."""
+    if lam > 30:
+        return max(0, round(rng.gauss(lam, math.sqrt(lam))))
+    limit, k, p = math.exp(-lam), 0, rng.random()
+    while p > limit:
+        k += 1
+        p *= rng.random()
+    return k
+
+
+def _gap_stability(counts: list[int], top: int) -> list[float]:
+    """For gaps in ranked order, the share of resamples in which each stays in the top ``top``.
+
+    A Poisson bootstrap: each family's run count is redrawn as Poisson(count),
+    which approximates resampling the production runs with replacement. Ties keep
+    the original order, and a family drawn with no runs is no gap at all. The
+    seed is fixed, so the same input always gives the same answer.
+    """
+    rng = random.Random(0)
+    kept = [0] * len(counts)
+    for _ in range(STABILITY_RESAMPLES):
+        drawn = [(-_poisson(rng, c), i) for i, c in enumerate(counts)]
+        for neg_count, i in sorted(drawn)[:top]:
+            kept[i] += neg_count < 0
+    return [k / STABILITY_RESAMPLES for k in kept]
+
+
+def _attention(
+    families: dict[FamilyKey, _Family],
+    eval_families: dict[FamilyKey, _Family],
+    ngram_n: int,
+    n: int,
+    labelled: int,
+    failed: int,
+    thin_share: float,
+    min_cases: int,
+) -> tuple[list[CoveredFamily], list[CoveredFamily]]:
+    """(thinly covered families, covered families failing more than average), largest first."""
+    base_rate = failed / labelled if labelled else 0.0
+    thin: list[CoveredFamily] = []
+    failing: list[CoveredFamily] = []
+    for key, family in families.items():
+        if key not in eval_families:
+            continue
+        runs, cases = len(family.run_ids), len(eval_families[key].run_ids)
+        item = CoveredFamily(
+            family_id=family_id(key, ngram_n),
+            path=format_path(family.representative()),
+            tools=list(family.representative()),
+            prod_runs=runs,
+            share=runs / n,
+            eval_runs=cases,
+            labelled_runs=family.labelled,
+            failed_runs=len(family.failed_run_ids),
+            example_run_ids=family.run_ids[:MAX_EXAMPLES],
+        )
+        if runs / n >= thin_share - 1e-9 and cases < min_cases:
+            thin.append(item)
+        if family.labelled and family.failed_run_ids:
+            low, high = wilson_interval(len(family.failed_run_ids), family.labelled)
+            if low > base_rate:
+                failing.append(
+                    item.model_copy(
+                        update={
+                            "failure_rate": len(family.failed_run_ids) / family.labelled,
+                            "failure_ci_low": low,
+                            "failure_ci_high": high,
+                            # Failed runs are the ones worth reading first.
+                            "example_run_ids": family.failed_run_ids[:MAX_EXAMPLES],
+                        }
+                    )
+                )
+    thin.sort(key=lambda f: (-f.prod_runs, f.path))
+    failing.sort(key=lambda f: (-f.failed_runs, f.path))
+    return thin, failing
+
+
 def compute_coverage(
     prod: Sequence[Run],
     evals: Sequence[Run],
@@ -296,6 +494,10 @@ def compute_coverage(
     collapse_repeats: bool = False,
     min_share: float = DEFAULT_MIN_SHARE,
     max_edits: int = 0,
+    settings_range: bool = True,
+    list_all_gaps: bool = False,
+    thin_share: float = DEFAULT_THIN_SHARE,
+    min_cases: int = DEFAULT_MIN_CASES,
 ) -> CoverageResult:
     """Coverage of ``prod`` by ``evals``.
 
@@ -305,6 +507,17 @@ def compute_coverage(
     the Good-Turing estimate of the share of production runs whose family has not
     appeared in the sample at all: families seen once, divided by runs.
     ``max_edits`` merges families whose paths differ by at most that many steps.
+    ``settings_range`` also computes coverage with each path setting changed in
+    turn, so the report can say how much the number depends on those settings.
+    Each listed gap has a ``stability``: the share of resamples of production in
+    which it stays in the top ``top`` gaps. ``list_all_gaps`` lists every gap
+    instead of the top ``top``, as ``check`` needs.
+
+    Two lists look past "covered or not". ``thin``: covered families with at
+    least ``thin_share`` of traffic and fewer than ``min_cases`` eval runs, where
+    one eval case may not try the inputs that matter. ``covered_failing``: when
+    production runs carry outcomes (``Run.failed``), covered families whose
+    failure rate is above the overall rate even at the low end of its 95% CI.
     """
     if not prod:
         raise ValueError("no production runs")
@@ -355,6 +568,19 @@ def compute_coverage(
             ci_high=high,
         )
     singletons = sum(1 for f in families.values() if len(f.run_ids) == 1)
+    coverage = covered_runs / n
+    spread: SettingsRange | None = None
+    if settings_range and prod_has_tools:
+        spread = _settings_range(
+            prod, evals, coverage, tool_names, (ngram_n, outcomes, collapse_repeats, max_edits)
+        )
+        mover = spread.biggest(coverage)
+        if mover is not None and spread.high - spread.low > SETTINGS_RANGE_WARN + 1e-9:
+            warnings.append(
+                f"Coverage ranges from {spread.low:.0%} to {spread.high:.0%} across path "
+                f"settings ({mover.setting} gives {mover.coverage:.0%}), so the number depends "
+                "on how paths are defined. Run antumbra doctor for a recommended setting."
+            )
 
     gaps = sorted(
         (
@@ -366,6 +592,8 @@ def compute_coverage(
                 share=len(family.run_ids) / n,
                 runs_with_errors=family.runs_with_errors,
                 failing_tools=family.most_failing_tools(),
+                labelled_runs=family.labelled,
+                failed_runs=len(family.failed_run_ids),
                 example_run_ids=family.run_ids[:MAX_EXAMPLES],
             )
             for key, family in families.items()
@@ -373,13 +601,20 @@ def compute_coverage(
         ),
         key=lambda g: (-g.prod_runs, g.path),
     )
+    labelled = sum(f.labelled for f in families.values())
+    failed = sum(len(f.failed_run_ids) for f in families.values())
+    thin, failing = _attention(
+        families, eval_families, ngram_n, n, labelled, failed, thin_share, min_cases
+    )
+    stability = _gap_stability([g.prod_runs for g in gaps], top)
+    gaps = [g.model_copy(update={"stability": st}) for g, st in zip(gaps, stability, strict=True)]
 
     return CoverageResult(
         prod_runs=n,
         eval_runs=len(evals),
         families=len(families),
         covered_families=sum(1 for key in families if key in eval_keys),
-        coverage=covered_runs / n,
+        coverage=coverage,
         ci_low=ci_low,
         ci_high=ci_high,
         ngram_n=ngram_n,
@@ -390,7 +625,14 @@ def compute_coverage(
         measured=prod_has_tools,
         common=common,
         unseen_estimate=singletons / n,
-        gaps=gaps[:top],
+        settings_range=spread,
+        labelled_runs=labelled,
+        failed_runs=failed,
+        thin_share=thin_share,
+        min_cases=min_cases,
+        thin=thin,
+        covered_failing=failing,
+        gaps=gaps if list_all_gaps else gaps[:top],
         uncovered_family_ids=sorted(g.family_id for g in gaps),
         eval_only=sorted(
             (

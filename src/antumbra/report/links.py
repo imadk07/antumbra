@@ -1,8 +1,11 @@
 """Links from report entries to the runs in the user's own tracing tool."""
 
+from typing import TypeVar
 from urllib.parse import quote
 
-from antumbra.coverage import CoverageResult
+from antumbra.coverage import CoverageResult, CoveredFamily, Gap
+
+T = TypeVar("T", Gap, CoveredFamily)
 
 PLACEHOLDER = "{run_id}"
 
@@ -22,11 +25,20 @@ def trace_url(template: str, run_id: str) -> str:
 
 
 def with_trace_urls(result: CoverageResult, template: str) -> CoverageResult:
-    """A copy of ``result`` whose gaps carry a link for each example run."""
-    gaps = [
-        gap.model_copy(
-            update={"example_urls": [trace_url(template, r) for r in gap.example_run_ids]}
-        )
-        for gap in result.gaps
-    ]
-    return result.model_copy(update={"gaps": gaps})
+    """A copy of ``result`` whose gaps and covered families carry a link per example run."""
+
+    def linked(items: list[T]) -> list[T]:
+        return [
+            item.model_copy(
+                update={"example_urls": [trace_url(template, r) for r in item.example_run_ids]}
+            )
+            for item in items
+        ]
+
+    return result.model_copy(
+        update={
+            "gaps": linked(result.gaps),
+            "thin": linked(result.thin),
+            "covered_failing": linked(result.covered_failing),
+        }
+    )

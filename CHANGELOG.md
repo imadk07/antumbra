@@ -10,9 +10,14 @@ The first public release, planned as `v0.1.0`.
 
 - `antumbra analyze`: traffic-weighted trajectory coverage with a 95% Wilson interval, the biggest uncovered path families with error counts and example runs, and eval-only families.
 - `antumbra check`: a CI gate on minimum coverage, common-path coverage, a drop against a saved baseline, or a new gap above a traffic share.
+- Production outcomes from `--outcome` (a numeric or boolean span attribute) or `--labels` (a JSON Lines file); only pass or fail is kept. With them, the report lists covered paths that fail in production more than average, and gaps show their failed runs.
+- Thinly covered families: covered paths with 5%+ of traffic and fewer than 3 eval runs (`--thin-share`, `--min-cases`). `suggest` now lists failing, uncovered and thin paths, each JSON item with a `kind`.
+- `antumbra doctor`: what was recognised in the traces and the path settings that suit them, each with the measurement behind it.
 - `antumbra suggest`: a checklist of eval cases to write, one per uncovered family; failure-driven gaps name the failing tools and recommend fault injection.
 - Common-path coverage (families with 2+ runs and `--min-share` of traffic) and a Good-Turing estimate of behaviour not yet seen.
 - `--group-by session` counts the traces of one conversation (`session.id` or `gen_ai.conversation.id`) as one run; the session id is hashed and never kept.
+- Every report shows how far coverage moves when one path setting is changed (*Across path settings*), and warns when the spread is over 15 points.
+- Each listed gap has a stability figure: how often it stays in the top list when production runs are resampled. Gaps that make the list by chance are marked uncertain.
 - Path options: `--ngram`, `--outcomes` (mark failed steps), `--collapse-repeats`, `--max-edits` (merge near-identical paths), `--ignore-tool` and `--rename-tool`.
 - OTLP/JSON reader for the OpenInference, OpenTelemetry GenAI and Traceloop/OpenLLMetry conventions: files, directories, gzip and stdin; one trace set split by `--eval-filter`.
 - Text, JSON and Markdown output, `--save` for baselines, and `--trace-url` links into tracing tools.
@@ -20,6 +25,7 @@ The first public release, planned as `v0.1.0`.
 
 ### Fixed during field tests
 
+- `--max-edits` no longer merges a failed call with its retry when `--outcomes` is on.
 - When no tool call is recognised in production traces, the report now says coverage was not measured, and `check` fails, instead of showing 100% (found on Codex's own telemetry, which has no tool-call spans).
 
 ### Documentation

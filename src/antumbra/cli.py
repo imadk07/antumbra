@@ -1,7 +1,6 @@
 """Command line interface."""
 
 import json
-import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
@@ -13,8 +12,16 @@ from pydantic import ValidationError
 
 from antumbra import __version__
 from antumbra.check import CheckOutcome, check_settings, run_check
-from antumbra.coverage import DEFAULT_MIN_SHARE, CoverageResult, compute_coverage
+from antumbra.coverage import (
+    DEFAULT_MIN_CASES,
+    DEFAULT_MIN_SHARE,
+    DEFAULT_THIN_SHARE,
+    CoverageResult,
+    compute_coverage,
+)
+from antumbra.doctor import diagnose, render_diagnosis
 from antumbra.model import Run
+from antumbra.outcomes import apply_labels, parse_outcome, read_labels
 from antumbra.paths import ToolNames
 from antumbra.readers.otlp import (
     DEFAULT_MAX_FILE_BYTES,
@@ -40,7 +47,6 @@ CHECK_FAILED = 1
 INPUT_ERROR = 2
 INTERNAL_ERROR = 3
 MIB = 1024 * 1024
-ALL_GAPS = sys.maxsize
 
 T = TypeVar("T")
 
@@ -111,6 +117,31 @@ MinShare = Annotated[
     ),
 ]
 Top = Annotated[int, typer.Option(min=1, help="Number of gaps to list.")]
+OutcomeOpt = Annotated[
+    str | None,
+    typer.Option(
+        "--outcome",
+        help="Which production runs failed, from a span attribute you already record: "
+        "KEY<NUMBER, KEY>=NUMBER, KEY=true and so on, e.g. 'feedback.score<0.5'. Only "
+        "pass or fail is kept.",
+    ),
+]
+Labels = Annotated[
+    Path | None,
+    typer.Option(
+        help='Which production runs failed, from a JSON Lines file: {"run_id": ..., '
+        '"failed": true}. Wins over --outcome.'
+    ),
+]
+ThinShare = Annotated[
+    float,
+    typer.Option(
+        min=0.0,
+        max=1.0,
+        help="Thinly covered: covered families with at least this share of traffic...",
+    ),
+]
+MinCases = Annotated[int, typer.Option(min=1, help="...and fewer eval runs than this.")]
 FormatOpt = Annotated[Format, typer.Option("--format", help="Output format.")]
 Save = Annotated[
     Path | None,
@@ -183,9 +214,23 @@ class Inputs:
     traces: Path | None
     eval_filter: str | None
     group_by: GroupBy = GroupBy.trace
+    outcome: str | None = None
+    labels: Path | None = None
 
     def read(self, limit: int, warnings: list[str]) -> tuple[list[Run], list[Run]]:
-        """(production runs, eval runs), from --prod and --evals or from --traces."""
+        """(production runs, eval runs), with production outcomes from --outcome and --labels."""
+        prod, evals = self._read(limit, warnings)
+        if self.labels is not None:
+            prod = apply_labels(prod, read_labels(self.labels), warnings)
+        if (self.outcome or self.labels) and not any(r.failed is not None for r in prod):
+            warnings.append(
+                "No production run has an outcome from --outcome or --labels, so failure "
+                "rates are not reported."
+            )
+        return prod, evals
+
+    def _read(self, limit: int, warnings: list[str]) -> tuple[list[Run], list[Run]]:
+        rule = parse_outcome(self.outcome) if self.outcome is not None else None
         if self.traces is not None:
             if self.prod is not None or self.evals is not None:
                 raise ValueError("give either --traces or --prod and --evals, not both")
@@ -200,6 +245,7 @@ class Inputs:
                 max_file_bytes=limit,
                 warnings=warnings,
                 by_session=self.group_by is GroupBy.session,
+                outcome=rule,
             )
         if self.eval_filter is not None:
             raise ValueError("--eval-filter only works with --traces")
@@ -209,7 +255,13 @@ class Inputs:
             raise ValueError("only one of --prod and --evals can read stdin")
         by_session = self.group_by is GroupBy.session
         return (
-            read_runs(self.prod, max_file_bytes=limit, warnings=warnings, by_session=by_session),
+            read_runs(
+                self.prod,
+                max_file_bytes=limit,
+                warnings=warnings,
+                by_session=by_session,
+                outcome=rule,
+            ),
             read_runs(self.evals, max_file_bytes=limit, warnings=warnings, by_session=by_session),
         )
 
@@ -236,6 +288,9 @@ def _analyze(
     collapse_repeats: bool,
     min_share: float = DEFAULT_MIN_SHARE,
     max_edits: int = 0,
+    list_all_gaps: bool = False,
+    thin_share: float = DEFAULT_THIN_SHARE,
+    min_cases: int = DEFAULT_MIN_CASES,
 ) -> CoverageResult:
     warnings: list[str] = []
     template = check_template(trace_url) if trace_url is not None else None
@@ -255,6 +310,9 @@ def _analyze(
         collapse_repeats=collapse_repeats,
         min_share=min_share,
         max_edits=max_edits,
+        list_all_gaps=list_all_gaps,
+        thin_share=thin_share,
+        min_cases=min_cases,
     )
     if template is not None:
         result = with_trace_urls(result, template)
@@ -293,11 +351,15 @@ def analyze(
     traces: Traces = None,
     eval_filter: EvalFilter = None,
     group_by: GroupByOpt = GroupBy.trace,
+    outcome: OutcomeOpt = None,
+    labels: Labels = None,
     ngram: Ngram = 2,
     outcomes: Outcomes = False,
     collapse_repeats: CollapseRepeats = False,
     max_edits: MaxEdits = 0,
     min_share: MinShare = DEFAULT_MIN_SHARE,
+    thin_share: ThinShare = DEFAULT_THIN_SHARE,
+    min_cases: MinCases = DEFAULT_MIN_CASES,
     top: Top = 10,
     output_format: FormatOpt = Format.text,
     save: Save = None,
@@ -307,7 +369,7 @@ def analyze(
     rename_tool: RenameTool = None,
 ) -> None:
     """Compare production trajectories against eval trajectories and report coverage."""
-    inputs = Inputs(prod, evals, traces, eval_filter, group_by)
+    inputs = Inputs(prod, evals, traces, eval_filter, group_by, outcome, labels)
     result = _guard(
         lambda: _analyze(
             inputs,
@@ -320,6 +382,8 @@ def analyze(
             collapse_repeats=collapse_repeats,
             max_edits=max_edits,
             min_share=min_share,
+            thin_share=thin_share,
+            min_cases=min_cases,
         )
     )
     _save(result, save)
@@ -339,6 +403,8 @@ def check(
     traces: Traces = None,
     eval_filter: EvalFilter = None,
     group_by: GroupByOpt = GroupBy.trace,
+    outcome: OutcomeOpt = None,
+    labels: Labels = None,
     min_coverage: Annotated[
         float | None,
         typer.Option(min=0.0, max=1.0, help="Fail if coverage is below this share, e.g. 0.6."),
@@ -373,6 +439,8 @@ def check(
     collapse_repeats: CollapseRepeats = False,
     max_edits: MaxEdits = 0,
     min_share: MinShare = DEFAULT_MIN_SHARE,
+    thin_share: ThinShare = DEFAULT_THIN_SHARE,
+    min_cases: MinCases = DEFAULT_MIN_CASES,
     top: Top = 10,
     output_format: FormatOpt = Format.text,
     save: Save = None,
@@ -386,12 +454,13 @@ def check(
         lambda: check_settings(min_coverage, baseline is not None, max_new_gap, min_common_coverage)
     )
     base = _load_baseline(baseline) if baseline is not None else None
-    inputs = Inputs(prod, evals, traces, eval_filter, group_by)
+    inputs = Inputs(prod, evals, traces, eval_filter, group_by, outcome, labels)
     full = _guard(
         lambda: _analyze(
             inputs,
             ngram=ngram,
-            top=ALL_GAPS,
+            top=top,
+            list_all_gaps=True,
             max_file_size=max_file_size,
             trace_url=trace_url,
             tool_names=_tool_names(ignore_tool, rename_tool),
@@ -399,9 +468,11 @@ def check(
             collapse_repeats=collapse_repeats,
             max_edits=max_edits,
             min_share=min_share,
+            thin_share=thin_share,
+            min_cases=min_cases,
         )
     )
-    outcome = _guard(
+    checked = _guard(
         lambda: run_check(
             full,
             min_coverage=min_coverage,
@@ -412,21 +483,21 @@ def check(
         )
     )
     result = full.model_copy(update={"gaps": full.gaps[:top]})
-    outcome = CheckOutcome(passed=outcome.passed, failures=outcome.failures, result=result)
+    checked = CheckOutcome(passed=checked.passed, failures=checked.failures, result=result)
     _save(result, save)
     _warn(result)
     if output_format is Format.json:
-        typer.echo(outcome.model_dump_json(indent=2))
+        typer.echo(checked.model_dump_json(indent=2))
     elif output_format is Format.markdown:
-        typer.echo(render_check_markdown(outcome))
+        typer.echo(render_check_markdown(checked))
     else:
-        verdict = (
+        summary = (
             ["Coverage check passed."]
-            if outcome.passed
-            else ["Coverage check failed:"] + [f"  - {f}" for f in outcome.failures]
+            if checked.passed
+            else ["Coverage check failed:"] + [f"  - {f}" for f in checked.failures]
         )
-        typer.echo("\n".join([render_summary(result), "", *verdict]))
-    if not outcome.passed:
+        typer.echo("\n".join([render_summary(result), "", *summary]))
+    if not checked.passed:
         raise typer.Exit(CHECK_FAILED)
 
 
@@ -437,10 +508,14 @@ def suggest(
     traces: Traces = None,
     eval_filter: EvalFilter = None,
     group_by: GroupByOpt = GroupBy.trace,
+    outcome: OutcomeOpt = None,
+    labels: Labels = None,
     ngram: Ngram = 2,
     outcomes: Outcomes = False,
     collapse_repeats: CollapseRepeats = False,
     max_edits: MaxEdits = 0,
+    thin_share: ThinShare = DEFAULT_THIN_SHARE,
+    min_cases: MinCases = DEFAULT_MIN_CASES,
     top: Top = 10,
     output_format: Annotated[
         Format, typer.Option("--format", help="markdown (also for text) or json.")
@@ -451,7 +526,7 @@ def suggest(
     rename_tool: RenameTool = None,
 ) -> None:
     """List the eval cases to write next: one per uncovered family, largest first."""
-    inputs = Inputs(prod, evals, traces, eval_filter, group_by)
+    inputs = Inputs(prod, evals, traces, eval_filter, group_by, outcome, labels)
     result = _guard(
         lambda: _analyze(
             inputs,
@@ -463,6 +538,8 @@ def suggest(
             outcomes=outcomes,
             collapse_repeats=collapse_repeats,
             max_edits=max_edits,
+            thin_share=thin_share,
+            min_cases=min_cases,
         )
     )
     _warn(result)
@@ -471,3 +548,32 @@ def suggest(
         typer.echo(json.dumps(cases, indent=2, ensure_ascii=False))
     else:
         typer.echo(render_suggestions(result))
+
+
+@app.command()
+def doctor(
+    prod: Prod = None,
+    evals: Evals = None,
+    traces: Traces = None,
+    eval_filter: EvalFilter = None,
+    group_by: GroupByOpt = GroupBy.trace,
+    output_format: Annotated[
+        Format, typer.Option("--format", help="text (also for markdown) or json.")
+    ] = Format.text,
+    max_file_size: MaxFileSize = DEFAULT_MAX_FILE_BYTES // MIB,
+    ignore_tool: IgnoreTool = None,
+    rename_tool: RenameTool = None,
+) -> None:
+    """What was recognised in the traces, and the path settings that suit them, with reasons."""
+    inputs = Inputs(prod, evals, traces, eval_filter, group_by)
+    warnings: list[str] = []
+
+    def run() -> str:
+        prod_runs, eval_runs = inputs.read(max_file_size * MIB, warnings)
+        d = diagnose(prod_runs, eval_runs, _tool_names(ignore_tool, rename_tool))
+        return d.model_dump_json(indent=2) if output_format is Format.json else render_diagnosis(d)
+
+    report = _guard(run)
+    for warning in warnings:
+        typer.echo(f"warning: {warning}", err=True)
+    typer.echo(report)

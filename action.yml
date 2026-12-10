@@ -50,6 +50,18 @@ inputs:
   max-edits:
     description: Merge path families whose paths differ by at most this many steps.
     default: "0"
+  outcome:
+    description: Which production runs failed, from a span attribute, e.g. "feedback.score<0.5" or "escalated=true".
+    default: ""
+  labels:
+    description: Which production runs failed, from a JSON Lines file of {"run_id", "failed"}.
+    default: ""
+  thin-share:
+    description: Thinly covered families carry at least this share of traffic...
+    default: "0.05"
+  min-cases:
+    description: ...and have fewer eval runs than this.
+    default: "3"
   top:
     description: Number of gaps to list.
     default: "10"
@@ -98,6 +110,10 @@ runs:
         IN_OUTCOMES: ${{ inputs.outcomes }}
         IN_COLLAPSE_REPEATS: ${{ inputs.collapse-repeats }}
         IN_MAX_EDITS: ${{ inputs.max-edits }}
+        IN_OUTCOME: ${{ inputs.outcome }}
+        IN_LABELS: ${{ inputs.labels }}
+        IN_THIN_SHARE: ${{ inputs.thin-share }}
+        IN_MIN_CASES: ${{ inputs.min-cases }}
         IN_TOP: ${{ inputs.top }}
         IN_TRACE_URL: ${{ inputs.trace-url }}
       run: |
@@ -125,6 +141,9 @@ runs:
         [ -z "$IN_TRACES" ] || args+=(--traces "$IN_TRACES")
         [ -z "$IN_EVAL_FILTER" ] || args+=(--eval-filter "$IN_EVAL_FILTER")
         [ -z "$IN_TRACE_URL" ] || args+=(--trace-url "$IN_TRACE_URL")
+        [ -z "$IN_OUTCOME" ] || args+=(--outcome "$IN_OUTCOME")
+        [ -z "$IN_LABELS" ] || args+=(--labels "$IN_LABELS")
+        args+=(--thin-share "$IN_THIN_SHARE" --min-cases "$IN_MIN_CASES")
         [ "$IN_OUTCOMES" != "true" ] || args+=(--outcomes)
         [ "$IN_COLLAPSE_REPEATS" != "true" ] || args+=(--collapse-repeats)
         report="$RUNNER_TEMP/antumbra-report.md"

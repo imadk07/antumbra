@@ -6,6 +6,7 @@ import pytest
 
 from antumbra import synth
 from antumbra.model import Step
+from antumbra.outcomes import parse_outcome
 from antumbra.readers.otlp import TraceReadError, read_runs, split_runs
 
 FIXTURES = Path(__file__).parent / "fixtures" / "otlp"
@@ -279,3 +280,29 @@ def test_group_by_session_joins_turns_and_never_keeps_the_session_id(tmp_path: P
     assert len(prod) == 2
     assert len(read_runs(tmp_path)) == 4
     assert "SECRET_USER_TEXT" not in json.dumps([r.model_dump() for r in runs])
+
+
+def test_outcome_attribute_marks_failed_runs_and_keeps_no_value(tmp_path: Path) -> None:
+    def scored(trace: str, attrs: dict[str, synth.AttrValue]) -> dict[str, object]:
+        return synth.span(trace, f"{trace}-s", "agent", start_ns=0, end_ns=1, attrs=attrs)
+
+    spans = [
+        scored("low", {"feedback.score": 0.2}),
+        scored("high", {"feedback.score": 3}),  # intValue, encoded as a string
+        scored("text", {"feedback.score": "SECRET_USER_TEXT"}),  # strings are never read
+        scored("none", {}),
+        scored("flag", {"escalated": True}),
+    ]
+    (tmp_path / "t.json").write_text(json.dumps(synth.request(spans)))
+
+    by_score = {
+        r.run_id: r.failed for r in read_runs(tmp_path, outcome=parse_outcome("feedback.score<0.5"))
+    }
+    by_flag = {
+        r.run_id: r.failed for r in read_runs(tmp_path, outcome=parse_outcome("escalated=true"))
+    }
+
+    assert by_score == {"low": True, "high": False, "text": None, "none": None, "flag": None}
+    assert by_flag == {"low": None, "high": None, "text": None, "none": None, "flag": True}
+    with pytest.raises(ValueError, match="true or false with = or !="):
+        parse_outcome("escalated<true")

@@ -55,11 +55,13 @@ Running v2 against the v1 eval suite gave identical numbers: both suites take th
 | Agent | Method | Coverage | Risk ratio (95% CI) | Fisher p |
 |---|---|---:|---|---:|
 | v1 | `--outcomes` | 42% | 0.3 (0.1 to 0.9) | 0.024 |
-| v1 | `--outcomes --max-edits 1` | 61% | 0.3 (0.1 to 1.1) | 0.049 |
+| v1 | `--outcomes --max-edits 1` | 51% | 0.4 (0.1 to 1.3) | 0.159 |
 | v1 | `--ngram 1` | 42% | 0.3 (0.1 to 0.9) | 0.024 |
 | v2 | `--outcomes` | 55% | 1.7 (0.7 to 3.9) | 0.325 |
-| v2 | `--outcomes --max-edits 1` | 70% | 1.4 (0.6 to 3.2) | 0.593 |
+| v2 | `--outcomes --max-edits 1` | 61% | 2.1 (0.9 to 5.0) | 0.085 |
 | v2 | `--ngram 1` | 56% | 1.4 (0.6 to 3.3) | 0.465 |
+
+The `--outcomes --max-edits 1` rows were recomputed after a fix: `--max-edits` used to merge a failed call with its retry even with `--outcomes`, and no longer does. For v2 that row is the closest to the expected direction (uncovered runs failed about twice as often), but the interval still includes 1.
 
 Restricting to runs without an injected tool fault doesn't change the picture either: v1 had 10/63 covered failures against 0/34 uncovered, and v2 had 8/82 against 1/21.
 
@@ -77,6 +79,12 @@ So, on this agent:
 - **Covered does not mean safe either.** Coverage is necessary, not sufficient. Here, the most common failure sat in a covered family.
 
 Coverage still did its stated job. It showed which production paths no eval runs (58% of v1's traffic), and `suggest` listed them. It is not evidence that the evals check the right things.
+
+### What changed in Antumbra because of this
+
+Two report sections now look past "covered or not": **covered but failing in production**, which needs the per-run outcomes you already record (`--outcome` or `--labels`), and **thinly covered**, which flags busy paths covered by fewer than three eval runs. On v1 with the study's labels, the first flags `track_shipment` (10 of 12 labelled runs failed, 95% CI 55 to 95%, against a 9% average), and the second lists it with the other one-case paths.
+
+This is in-sample: both features were designed after seeing this failure, so this run shows they work as intended, not that they predict failures. A second study, on a different agent, is the test.
 
 ## The "not yet seen" estimate held up
 

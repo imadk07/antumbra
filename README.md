@@ -32,6 +32,8 @@ Antumbra reads the OpenTelemetry traces you already have, reduces every run to i
 - **Trajectory coverage with honest statistics.** Traffic-weighted coverage with a 95% Wilson interval, so 30 of 30 covered runs reports roughly 89 to 100%, not a false 100%. A separate figure covers the common paths, plus a Good-Turing estimate of behaviour your sample has not shown yet.
 - **The gaps, ranked.** The largest uncovered path families, how many of their runs had errors, and example trace ids or links into your tracing tool.
 - **A to-do list of evals.** `antumbra suggest` turns gaps into eval cases to write, and flags gaps that need fault injection rather than a new input.
+- **Settings you can trust.** Every report shows how far coverage moves under other path settings, marks gaps that only made the list by chance, and `antumbra doctor` recommends settings for your traces, with the measurement behind each one.
+- **Beyond covered or not.** Give it the outcomes you already record (`--outcome 'feedback.score<0.5'` or a labels file) and it lists covered paths that still fail in production, plus busy paths covered by a single eval case. No LLM judge, no trace text.
 - **A CI gate.** Fail on a minimum coverage, a drop against a saved baseline, or a new gap above a traffic share. Markdown output for job summaries and PR comments.
 - **Vendor neutral.** Plain OTLP/JSON with the OpenInference, OpenTelemetry GenAI or Traceloop/OpenLLMetry conventions, from any OpenTelemetry pipeline, for example the Collector's file exporter. Works alongside Langfuse, Phoenix or Braintrust rather than instead of them.
 - **Private by design.** Only structure is read. Prompts, messages and tool arguments are never stored or printed.
@@ -61,6 +63,7 @@ Path families found: 8 (5 covered by evals)
 Trajectory coverage: 68% (95% CI 66 to 70%)
 Common paths coverage: 68% (95% CI 66 to 70%), 2,000 runs in 8 families with 2+ runs and 1%+ of traffic
 Not yet seen: an estimated 0% of production runs follow paths this sample has not shown (Good-Turing)
+Across path settings: 68% to 92% (--max-edits 1 moves it most, to 92%)
 Biggest gaps (share of production traffic, 0 eval cases):
   1. 14%  lookup_order > lookup_order > ask_user
           289 runs, 289 with an error span. Examples: prod-00004, prod-00008
@@ -71,9 +74,12 @@ Biggest gaps (share of production traffic, 0 eval cases):
 Method: tool-ngram-bag(n=2) (baseline). Uncovered means unchecked, not broken.
 ```
 
+The spread across path settings also prints a warning. `antumbra doctor` explains it: 23% of these runs retry a tool that just failed, so it recommends `--outcomes`, and notes that `--max-edits 1` reaches 92% partly by merging failed calls with their retries.
+
 Then turn the gaps into work:
 
 ```bash
+antumbra doctor --prod examples/demo/prod --evals examples/demo/evals     # recommended settings, with reasons
 antumbra suggest --prod examples/demo/prod --evals examples/demo/evals    # eval cases to write
 antumbra check --prod examples/demo/prod --evals examples/demo/evals --min-coverage 0.7   # exits 1
 ```
