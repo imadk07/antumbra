@@ -12,6 +12,8 @@ never collapses to zero width: 30 of 30 runs covered gives roughly 89% to 100%,
 not 100% to 100%.
 """
 
+import hashlib
+import json
 import math
 from collections import Counter
 from collections.abc import Sequence
@@ -24,6 +26,7 @@ from antumbra.model import Run
 from antumbra.paths import AbstractPath, build_path, format_path
 
 MAX_EXAMPLES = 3
+SCHEMA_VERSION = 1
 Z_95 = 1.959963984540054  # two-sided 95% normal quantile
 
 SUPPORTED_CONVENTIONS = (
@@ -35,13 +38,25 @@ SUPPORTED_CONVENTIONS = (
 class Gap(BaseModel):
     """A production path family with no matching eval run."""
 
+    family_id: str
     path: str
     prod_runs: int
     share: float
+    runs_with_errors: int = 0
     example_run_ids: list[str]
+    example_urls: list[str] = []
+
+
+class EvalOnlyFamily(BaseModel):
+    """An eval path family that no production run falls in."""
+
+    family_id: str
+    path: str
+    eval_runs: int
 
 
 class CoverageResult(BaseModel):
+    schema_version: int = SCHEMA_VERSION
     prod_runs: int
     eval_runs: int
     families: int
@@ -54,13 +69,26 @@ class CoverageResult(BaseModel):
     ngram_n: int
     method: str
     gaps: list[Gap]
+    eval_only: list[EvalOnlyFamily] = []
     warnings: list[str] = []
+
+
+def family_id(key: FamilyKey, n: int) -> str:
+    """A short id for a family, stable across runs and machines for the same n."""
+    digest = hashlib.sha256(json.dumps([n, key], ensure_ascii=False).encode("utf-8"))
+    return digest.hexdigest()[:12]
 
 
 @dataclass
 class _Family:
     run_ids: list[str] = field(default_factory=list[str])
     paths: Counter[AbstractPath] = field(default_factory=Counter[AbstractPath])
+    runs_with_errors: int = 0
+
+    def add(self, run: Run, path: AbstractPath) -> None:
+        self.run_ids.append(run.run_id)
+        self.paths[path] += 1
+        self.runs_with_errors += any(s.status == "error" for s in run.steps)
 
     def representative(self) -> str:
         """The most common exact path in the family; ties broken lexicographically."""
@@ -99,7 +127,10 @@ def compute_coverage(
         raise ValueError("no production runs")
 
     eval_paths = [build_path(r) for r in evals]
-    eval_keys = {ngram_key(p, ngram_n) for p in eval_paths}
+    eval_families: dict[FamilyKey, _Family] = {}
+    for run, path in zip(evals, eval_paths, strict=True):
+        eval_families.setdefault(ngram_key(path, ngram_n), _Family()).add(run, path)
+    eval_keys = eval_families.keys()
 
     families: dict[FamilyKey, _Family] = {}
     covered_runs = 0
@@ -109,9 +140,7 @@ def compute_coverage(
         prod_has_tools = prod_has_tools or bool(path)
         key = ngram_key(path, ngram_n)
         covered_runs += key in eval_keys
-        family = families.setdefault(key, _Family())
-        family.run_ids.append(run.run_id)
-        family.paths[path] += 1
+        families.setdefault(key, _Family()).add(run, path)
 
     n = len(prod)
     ci_low, ci_high = wilson_interval(covered_runs, n)
@@ -129,9 +158,11 @@ def compute_coverage(
     gaps = sorted(
         (
             Gap(
+                family_id=family_id(key, ngram_n),
                 path=family.representative(),
                 prod_runs=len(family.run_ids),
                 share=len(family.run_ids) / n,
+                runs_with_errors=family.runs_with_errors,
                 example_run_ids=family.run_ids[:MAX_EXAMPLES],
             )
             for key, family in families.items()
@@ -151,5 +182,17 @@ def compute_coverage(
         ngram_n=ngram_n,
         method=method_name(ngram_n),
         gaps=gaps[:top],
+        eval_only=sorted(
+            (
+                EvalOnlyFamily(
+                    family_id=family_id(key, ngram_n),
+                    path=family.representative(),
+                    eval_runs=len(family.run_ids),
+                )
+                for key, family in eval_families.items()
+                if key not in families
+            ),
+            key=lambda f: (-f.eval_runs, f.path),
+        ),
         warnings=warnings,
     )
