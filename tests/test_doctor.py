@@ -1,3 +1,5 @@
+import random
+
 from helpers import make_run
 
 from antumbra.coverage import compute_coverage
@@ -30,3 +32,14 @@ def test_recommends_settings_from_what_the_traces_show() -> None:
     merged = compute_coverage(prod, evals, max_edits=1).coverage
     kept_apart = compute_coverage(prod, evals, max_edits=1, outcomes=True).coverage
     assert (merged, kept_apart) == (10 / 12, 6 / 12)
+
+
+def test_warns_when_paths_do_not_repeat() -> None:
+    # Each run takes its own long path, as an open-ended coding agent would.
+    rng = random.Random(0)
+    tools = ["read", "edit", "run", "grep", "write", "plan", "search", "test"]
+    prod = [make_run(f"r{i}", rng.choices(tools, k=8)) for i in range(30)]
+
+    d = diagnose(prod, [make_run("e0", ["read", "edit"])])
+
+    assert any("open-ended agent" in note for note in d.notes)

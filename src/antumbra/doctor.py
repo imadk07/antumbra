@@ -18,6 +18,7 @@ from antumbra.paths import ToolNames, build_path
 RETRY_SHARE = 0.10  # runs retrying a failed tool, above which --outcomes is recommended
 REPEAT_SHARE = 0.20  # runs repeating a working tool, above which --collapse-repeats is
 ONE_OFF_SHARE = 0.30  # runs on one-off paths, above which --max-edits 1 is
+OPEN_ENDED_SHARE = 0.50  # one-off runs even with --max-edits 1: paths do not repeat
 _VERSION_SUFFIX = re.compile(r"(?i)[_\-.]?v?\d+$")
 
 
@@ -145,6 +146,15 @@ def diagnose(
         )
 
     notes: list[str] = []
+    if one_offs >= OPEN_ENDED_SHARE * n and one_offs:
+        merged = compute_coverage(prod, evals, tool_names=names, max_edits=1, settings_range=False)
+        still = round((merged.unseen_estimate or 0.0) * n)
+        if still >= OPEN_ENDED_SHARE * n:
+            notes.append(
+                f"{still / n:.0%} of runs are on a path no other run took, even with --max-edits "
+                "1. Paths this varied look like an open-ended agent; antumbra suits workflow "
+                "agents whose runs repeat, so read coverage here as a rough inventory only."
+            )
     mover = result.settings_range.biggest(result.coverage) if result.settings_range else None
     if (
         mover is not None

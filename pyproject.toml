@@ -1,7 +1,7 @@
 [project]
 name = "antumbra"
 dynamic = ["version"]
-description = "Measure how much of what an AI agent does in production is covered by its eval suite."
+description = "Shows which production behaviours of an AI agent no eval run exercises, with uncertainty."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"

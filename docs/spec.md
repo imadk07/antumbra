@@ -4,7 +4,9 @@ Status: design spec. The tool is pre-alpha. The first validation study (see sect
 
 ## 1. One-line pitch
 
-An open source command line tool that measures how much of what an AI agent really does in production is covered by its eval suite, and lists the common behaviours no test touches.
+Shows which production behaviours no eval run exercises, with uncertainty, and tests whether that predicts missed regressions.
+
+An open source command line tool for workflow agents with a small tool set. It measures behaviour shape (which tools ran, in what order, whether they failed), never content, and lists the common behaviours no test touches.
 
 ## 2. Why this exists
 
@@ -127,6 +129,14 @@ Claim to test: low coverage on a path family predicts a higher failure rate when
 Report the result honestly even if coverage turns out only weakly predictive.
 
 First results: [validation.md](validation.md). On one support agent (300 runs, a prompt change), failures did not concentrate in uncovered families; the most common failure was on a covered path whose eval never tried the breaking input. The Good-Turing unseen estimate matched held-out data on average.
+
+### Kill criteria (set December 2026, before the studies they judge)
+
+Each one is checked in a pre-registered study and published whichever way it comes out. Meeting one means the claim it guards is dropped from the README, not quietly reworded.
+
+1. **Grouping does not recover known structure.** On the planted-gap benchmark, with 20% of runs perturbed by one inserted, dropped or swapped step, fewer than 80% of planted families are recovered under the default settings or the settings `antumbra doctor` recommends. A planted family is recovered when at least 80% of its runs fall in one found family that no other planted family dominates. If met: drop "path families" as a claim about agent behaviour and present the tool as a path inventory.
+2. **No link to missed regressions.** In two further pre-registered studies of an agent change, at least one on a real agent, the 95% confidence interval of the risk ratio (failure rate on paths uncovered before the change over the rate on covered paths) includes 1 in both. If met: drop "tests whether that predicts missed regressions" from the pitch.
+3. **The number depends on the settings more than on the evals.** On the planted-gap benchmark, the spread of coverage across the standard path settings exceeds 20 percentage points at 20% noise. If met: stop reporting a single headline number and report the range first.
 
 ## 10. Risks and open questions
 

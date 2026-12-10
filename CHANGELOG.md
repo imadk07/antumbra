@@ -13,7 +13,7 @@ The first public release, planned as `v0.1.0`.
 - Production outcomes from `--outcome` (a numeric or boolean span attribute) or `--labels` (a JSON Lines file); only pass or fail is kept. With them, the report lists covered paths that fail in production more than average, and gaps show their failed runs.
 - Eval outcomes from `--eval-outcome` or `--eval-labels`: a failed eval run does not count as coverage, and a gap that a failing eval run took says so. With `--traces`, eval runs no longer take their outcome from `--outcome`.
 - Thinly covered families: covered paths with 5%+ of traffic and fewer than 3 eval runs (`--thin-share`, `--min-cases`). `suggest` now lists failing, uncovered and thin paths, each JSON item with a `kind`.
-- `antumbra doctor`: what was recognised in the traces and the path settings that suit them, each with the measurement behind it.
+- `antumbra doctor`: what was recognised in the traces and the path settings that suit them, each with the measurement behind it. It warns when paths do not repeat, as with open-ended agents, where coverage says little.
 - `antumbra suggest`: a checklist of eval cases to write, one per uncovered family; failure-driven gaps name the failing tools and recommend fault injection.
 - Common-path coverage (families with 2+ runs and `--min-share` of traffic) and a Good-Turing estimate of behaviour not yet seen.
 - `--group-by session` counts the traces of one conversation (`session.id` or `gen_ai.conversation.id`) as one run; the session id is hashed and never kept.

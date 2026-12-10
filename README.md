@@ -8,7 +8,8 @@
 
 <p align="center">
   <strong>Code coverage for AI agents.</strong><br>
-  Find out what share of your agent's real production behaviour your eval suite actually tests.
+  Shows which production behaviours no eval run exercises, with uncertainty,<br>
+  and tests whether that predicts missed regressions.
 </p>
 
 <p align="center">
@@ -84,6 +85,12 @@ antumbra suggest --prod examples/demo/prod --evals examples/demo/evals    # eval
 antumbra check --prod examples/demo/prod --evals examples/demo/evals --min-coverage 0.7   # exits 1
 ```
 
+## Where it fits
+
+Antumbra measures the **shape** of behaviour: which tools ran, in what order, and whether they failed. It never reads what was said, so two runs on the same path count the same even if one gave the wrong answer. Pair it with an eval tool that scores answers; Antumbra tells you which behaviours those scores never see.
+
+It suits **workflow agents with a small, fixed tool set**, such as support, helpdesk, booking or triage agents, where runs fall into repeating paths. Open-ended agents, such as coding or deep-research agents, take a nearly unique path every run, so families do not form and coverage says little. `antumbra doctor` warns when your traces look like that.
+
 ## How it works
 
 1. **Read.** Spans are grouped into runs by trace id. Only structure is kept: span ids, kinds, names, times and status.
@@ -133,6 +140,8 @@ Antumbra is pre-alpha. The [two validation studies](https://github.com/imadk07/a
 
 - Tool calls are recognised in the OpenInference, OpenTelemetry GenAI and Traceloop/OpenLLMetry conventions only.
 - A run is one trace, or one session with `--group-by session`. Parallel tool calls are ordered by start time, and sub-agent calls are flattened.
+- Behaviour shape only: two runs on the same path count the same, whatever they answered.
+- Built for workflow agents with a small tool set, not open-ended agents whose paths rarely repeat (see [Where it fits](#where-it-fits)).
 - Coverage is necessary, not sufficient: an eval that takes the right path but checks nothing, or never tries the input that breaks it, still counts as covering it. In the first validation study, the most common failure sat in a covered family. In the second, a failing eval run made a path that always failed in production count as covered; give Antumbra your eval outcomes so failing eval runs do not count.
 
 The roadmap is in the [design spec](https://github.com/imadk07/antumbra/blob/main/docs/spec.md).
