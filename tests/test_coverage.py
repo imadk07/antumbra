@@ -2,6 +2,7 @@ import pytest
 from helpers import make_run
 
 from antumbra.coverage import compute_coverage
+from antumbra.paths import ToolNames
 
 
 def test_hand_worked_example() -> None:
@@ -106,3 +107,11 @@ def test_families_carry_stable_ids_error_counts_and_eval_only_families() -> None
     assert gap.family_id == again.gaps[0].family_id
     assert gap.family_id != compute_coverage(prod, evals, ngram_n=1).gaps[0].family_id
     assert [(f.path, f.eval_runs) for f in result.eval_only] == [("c", 2)]
+
+
+def test_ignoring_every_tool_says_so_instead_of_blaming_the_conventions() -> None:
+    result = compute_coverage(
+        [make_run("p0", ["a"])], [make_run("e0", ["a"])], tool_names=ToolNames(ignore=("*",))
+    )
+
+    assert result.warnings[0].startswith("--ignore-tool removed every production tool")

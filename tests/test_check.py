@@ -3,6 +3,7 @@ from helpers import make_run
 
 from antumbra.check import run_check
 from antumbra.coverage import compute_coverage
+from antumbra.paths import ToolNames
 
 EVALS = [make_run("e0", ["a"])]
 
@@ -43,3 +44,11 @@ def test_check_refuses_unusable_settings() -> None:
         run_check(result)
     with pytest.raises(ValueError, match="same --ngram"):
         run_check(result, baseline=coverage(1, {}, n=1))
+
+
+def test_baseline_with_other_tool_rules_is_refused() -> None:
+    prod = [make_run("p0", ["a"])]
+    renamed = compute_coverage(prod, EVALS, tool_names=ToolNames(rename=(("c", "d"),)))
+
+    with pytest.raises(ValueError, match="--rename-tool"):
+        run_check(compute_coverage(prod, EVALS), baseline=renamed)

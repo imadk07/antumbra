@@ -225,8 +225,7 @@ def _lines(head: str, handle: TextIO | None, max_len: int) -> Iterator[str]:
 
     ``head`` is text already read from ``handle``; its last line may continue there.
     """
-    buffered = io.StringIO(head)
-    while line := buffered.readline():
+    for line in _split_lines(head):
         room = max_len + 1 - len(line)
         if handle is not None and not line.endswith("\n") and room > 0:
             line += handle.readline(room)
@@ -234,6 +233,16 @@ def _lines(head: str, handle: TextIO | None, max_len: int) -> Iterator[str]:
     if handle is not None:
         while line := handle.readline(max_len + 1):
             yield line
+
+
+def _split_lines(text: str) -> Iterator[str]:
+    """Lines of ``text`` with their endings, one slice at a time (no copy of the whole text)."""
+    start = 0
+    while start < len(text):
+        end = text.find("\n", start)
+        end = len(text) if end == -1 else end + 1
+        yield text[start:end]
+        start = end
 
 
 def _parse_lines(lines: Iterator[str], where: str, max_len: int) -> Iterator[JsonObj]:

@@ -12,7 +12,7 @@ import typer
 from pydantic import ValidationError
 
 from antumbra import __version__
-from antumbra.check import CheckOutcome, run_check
+from antumbra.check import CheckOutcome, check_settings, run_check
 from antumbra.coverage import CoverageResult, compute_coverage
 from antumbra.model import Run
 from antumbra.paths import ToolNames
@@ -292,6 +292,7 @@ def check(
     rename_tool: RenameTool = None,
 ) -> None:
     """Like analyze, then exit 1 if coverage misses a threshold or fell from a baseline."""
+    _guard(lambda: check_settings(min_coverage, baseline is not None, max_new_gap))
     base = _load_baseline(baseline) if baseline is not None else None
     inputs = Inputs(prod, evals, traces, eval_filter)
     full = _guard(
