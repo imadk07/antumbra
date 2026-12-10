@@ -86,3 +86,23 @@ def test_no_eval_runs_warns_instead_of_silently_reporting_zero() -> None:
 
     assert result.coverage == 0
     assert any("No eval runs" in w for w in result.warnings)
+
+
+def test_families_carry_stable_ids_error_counts_and_eval_only_families() -> None:
+    failing = make_run("p0", ["a", "a"])
+    failing = failing.model_copy(
+        update={
+            "steps": (*failing.steps[:-1], failing.steps[-1].model_copy(update={"status": "error"}))
+        }
+    )
+    prod = [failing, make_run("p1", ["a", "a"]), make_run("p2", ["b"])]
+    evals = [make_run("e0", ["b"]), make_run("e1", ["c"]), make_run("e2", ["c"])]
+
+    result = compute_coverage(prod, evals)
+    again = compute_coverage(list(reversed(prod)), evals)
+
+    (gap,) = result.gaps
+    assert (gap.path, gap.prod_runs, gap.runs_with_errors) == ("a > a", 2, 1)
+    assert gap.family_id == again.gaps[0].family_id
+    assert gap.family_id != compute_coverage(prod, evals, ngram_n=1).gaps[0].family_id
+    assert [(f.path, f.eval_runs) for f in result.eval_only] == [("c", 2)]

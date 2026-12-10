@@ -9,6 +9,7 @@ from pydantic import ValidationError
 from antumbra import __version__
 from antumbra.coverage import compute_coverage
 from antumbra.readers.otlp import DEFAULT_MAX_FILE_BYTES, TraceReadError, read_runs
+from antumbra.report.links import check_template, with_trace_urls
 from antumbra.report.terminal import render_summary
 
 app = typer.Typer(
@@ -64,6 +65,12 @@ def analyze(
             help="Largest .json file (MiB) read whole, and longest JSON Lines line.",
         ),
     ] = DEFAULT_MAX_FILE_BYTES // MIB,
+    trace_url: Annotated[
+        str | None,
+        typer.Option(
+            help="Link template for example runs, e.g. https://tracing.example/trace/{run_id}.",
+        ),
+    ] = None,
 ) -> None:
     """Compare production trajectories against eval trajectories and report coverage."""
     read_warnings: list[str] = []
@@ -72,6 +79,8 @@ def analyze(
         prod_runs = read_runs(prod, max_file_bytes=limit, warnings=read_warnings)
         eval_runs = read_runs(evals, max_file_bytes=limit, warnings=read_warnings)
         result = compute_coverage(prod_runs, eval_runs, ngram_n=ngram, top=top)
+        if trace_url is not None:
+            result = with_trace_urls(result, check_template(trace_url))
     except TraceReadError as e:
         typer.echo(f"error: {e}", err=True)
         raise typer.Exit(INPUT_ERROR) from None
