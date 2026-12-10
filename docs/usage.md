@@ -145,7 +145,7 @@ Exported: `read_runs`, `split_runs`, `compute_coverage`, `run_check`, `render_su
 
 ## Getting traces in
 
-Antumbra reads OTLP/JSON: a file, a directory of `.json`, `.jsonl`, `.json.gz` or `.jsonl.gz` files, or `-` for stdin. Tool calls are recognised by the [OpenInference](https://github.com/Arize-ai/openinference) convention (`openinference.span.kind` = `TOOL` or `RETRIEVER`) and the [OpenTelemetry GenAI](https://opentelemetry.io/docs/specs/semconv/gen-ai/) convention (`gen_ai.operation.name` = `execute_tool`). Spans are grouped into runs by trace id.
+Antumbra reads OTLP/JSON: a file, a directory of `.json`, `.jsonl`, `.json.gz` or `.jsonl.gz` files, or `-` for stdin. Tool calls are recognised by the [OpenInference](https://github.com/Arize-ai/openinference) convention (`openinference.span.kind` = `TOOL` or `RETRIEVER`) the [OpenTelemetry GenAI](https://opentelemetry.io/docs/specs/semconv/gen-ai/) convention (`gen_ai.operation.name` = `execute_tool`), and the [Traceloop/OpenLLMetry](https://github.com/traceloop/openllmetry) convention (`traceloop.span.kind` = `tool`; the tool name is `traceloop.entity.name`, or the span name without its `.tool` suffix). Spans are grouped into runs by trace id.
 
 **Production and eval traces in separate places:** `--prod DIR --evals DIR`.
 

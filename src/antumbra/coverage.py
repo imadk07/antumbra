@@ -31,8 +31,9 @@ SCHEMA_VERSION = 1
 Z_95 = 1.959963984540054  # two-sided 95% normal quantile
 
 SUPPORTED_CONVENTIONS = (
-    "OpenInference (openinference.span.kind = TOOL or RETRIEVER) and "
-    "OpenTelemetry GenAI (gen_ai.operation.name = execute_tool)"
+    "OpenInference (openinference.span.kind = TOOL or RETRIEVER), "
+    "OpenTelemetry GenAI (gen_ai.operation.name = execute_tool) and "
+    "Traceloop/OpenLLMetry (traceloop.span.kind = tool)"
 )
 
 

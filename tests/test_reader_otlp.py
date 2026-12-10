@@ -200,3 +200,49 @@ def test_split_by_span_or_resource_attribute(tmp_path: Path) -> None:
 
     assert [r.run_id for r in prod] == ["t-prod"]
     assert [r.run_id for r in evals] == ["t-res", "t-span"]
+
+
+def test_traceloop_tools_agents_and_llm_calls(tmp_path: Path) -> None:
+    spans = [
+        synth.span(
+            "t1",
+            "a",
+            "support.workflow",
+            start_ns=0,
+            end_ns=9,
+            attrs={"traceloop.span.kind": "workflow"},
+        ),
+        synth.span(
+            "t1",
+            "l",
+            "openai.chat",
+            start_ns=1,
+            end_ns=2,
+            attrs={"llm.request.type": "chat", "gen_ai.prompt.0.content": "SECRET_USER_TEXT"},
+        ),
+        synth.span(
+            "t1",
+            "t",
+            "lookup_order.tool",
+            start_ns=3,
+            end_ns=4,
+            error=True,
+            attrs={"traceloop.span.kind": "tool", "traceloop.entity.input": "SECRET_USER_TEXT"},
+        ),
+        synth.span(
+            "t1",
+            "u",
+            "renamed.tool",
+            start_ns=5,
+            end_ns=6,
+            attrs={"traceloop.span.kind": "tool", "traceloop.entity.name": "ask_user"},
+        ),
+    ]
+    (tmp_path / "t.json").write_text(json.dumps(synth.request(spans)))
+
+    (run,) = read_runs(tmp_path)
+
+    assert [s.kind for s in run.steps] == ["agent", "llm", "tool", "tool"]
+    assert tool_names(run.steps) == ["lookup_order", "ask_user"]
+    assert run.steps[2].status == "error"
+    assert "SECRET_USER_TEXT" not in run.model_dump_json()

@@ -3,7 +3,7 @@
 Reads files written by the OpenTelemetry Collector file exporter (JSON Lines,
 one ExportTraceServiceRequest per line) or a single pretty-printed request,
 plain or gzip-compressed, or the same from standard input (path ``-``).
-Understands OpenInference and OpenTelemetry GenAI semantic conventions.
+Understands the OpenInference, OpenTelemetry GenAI and Traceloop/OpenLLMetry conventions.
 
 Privacy: only structural fields are copied into the model. Attribute values
 such as ``input.value``, prompts, messages and tool arguments are read past and
@@ -45,6 +45,15 @@ _GENAI_OPERATIONS: dict[str, StepKind] = {
     "invoke_agent": "agent",
     "create_agent": "agent",
 }
+# Traceloop/OpenLLMetry: traceloop.span.kind for tools, agents and workflows;
+# llm.request.type for model calls. A tool span is named "<tool>.tool".
+_TRACELOOP_KINDS: dict[str, StepKind] = {
+    "tool": "tool",
+    "agent": "agent",
+    "workflow": "agent",
+}
+_TRACELOOP_LLM_TYPES = frozenset({"chat", "completion"})
+TRACELOOP_TOOL_SUFFIX = ".tool"
 _ERROR_CODES = {2, "2", "STATUS_CODE_ERROR"}
 
 # The only attributes the reader looks at. Nothing else is decoded.
@@ -54,6 +63,9 @@ STRUCTURAL_KEYS = frozenset(
         "gen_ai.operation.name",
         "tool.name",
         "gen_ai.tool.name",
+        "traceloop.span.kind",
+        "traceloop.entity.name",
+        "llm.request.type",
         "error.type",
         "exception.type",
     }
@@ -380,6 +392,11 @@ def _classify(attrs: dict[str, str]) -> StepKind:
     operation = attrs.get("gen_ai.operation.name")
     if operation is not None:
         return _GENAI_OPERATIONS.get(operation, "other")
+    traceloop_kind = attrs.get("traceloop.span.kind")
+    if traceloop_kind is not None:
+        return _TRACELOOP_KINDS.get(traceloop_kind.lower(), "other")
+    if attrs.get("llm.request.type") in _TRACELOOP_LLM_TYPES:
+        return "llm"
     return "other"
 
 
@@ -406,7 +423,12 @@ def _parse_span(raw: JsonObj, file: Path) -> tuple[str, Step]:
     raw_name = raw.get("name")
     span_name = safe_name(raw_name) if isinstance(raw_name, str) else ""
     if kind == "tool":
-        name = attrs.get("tool.name") or attrs.get("gen_ai.tool.name") or span_name
+        name = (
+            attrs.get("tool.name")
+            or attrs.get("gen_ai.tool.name")
+            or attrs.get("traceloop.entity.name")
+            or span_name.removesuffix(TRACELOOP_TOOL_SUFFIX)
+        )
     else:
         name = span_name
     status = raw.get("status")

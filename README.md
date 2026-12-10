@@ -33,7 +33,7 @@ Antumbra reads the OpenTelemetry traces you already have, reduces every run to i
 - **The gaps, ranked.** The largest uncovered path families, how many of their runs had errors, and example trace ids or links into your tracing tool.
 - **A to-do list of evals.** `antumbra suggest` turns gaps into eval cases to write, and flags gaps that need fault injection rather than a new input.
 - **A CI gate.** Fail on a minimum coverage, a drop against a saved baseline, or a new gap above a traffic share. Markdown output for job summaries and PR comments.
-- **Vendor neutral.** Plain OTLP/JSON with the OpenInference or OpenTelemetry GenAI conventions, from any OpenTelemetry pipeline, for example the Collector's file exporter. Works alongside Langfuse, Phoenix or Braintrust rather than instead of them.
+- **Vendor neutral.** Plain OTLP/JSON with the OpenInference, OpenTelemetry GenAI or Traceloop/OpenLLMetry conventions, from any OpenTelemetry pipeline, for example the Collector's file exporter. Works alongside Langfuse, Phoenix or Braintrust rather than instead of them.
 - **Private by design.** Only structure is read. Prompts, messages and tool arguments are never stored or printed.
 - **Deterministic and fast.** No LLM in the loop: the same traces give the same number. 100,000 runs in about 5 seconds.
 
@@ -124,7 +124,7 @@ Standard instrumentation uses fixed names such as `lookup_order`. If your own in
 
 Antumbra is pre-alpha and the metric is unvalidated. Known limits today:
 
-- Tool calls are recognised in the OpenInference and OpenTelemetry GenAI conventions only.
+- Tool calls are recognised in the OpenInference, OpenTelemetry GenAI and Traceloop/OpenLLMetry conventions only.
 - One run is one trace: multi-turn sessions spread over several traces are split, parallel tool calls are ordered by start time, and sub-agent calls are flattened.
 - Coverage is necessary, not sufficient: an eval that takes the right path but checks nothing still counts as covering it.
 
