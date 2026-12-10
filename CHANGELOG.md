@@ -12,6 +12,7 @@ The first public release, planned as `v0.1.0`.
 - `antumbra check`: a CI gate on minimum coverage, common-path coverage, a drop against a saved baseline, or a new gap above a traffic share.
 - `antumbra suggest`: a checklist of eval cases to write, one per uncovered family; failure-driven gaps name the failing tools and recommend fault injection.
 - Common-path coverage (families with 2+ runs and `--min-share` of traffic) and a Good-Turing estimate of behaviour not yet seen.
+- `--group-by session` counts the traces of one conversation (`session.id` or `gen_ai.conversation.id`) as one run; the session id is hashed and never kept.
 - Path options: `--ngram`, `--outcomes` (mark failed steps), `--collapse-repeats`, `--ignore-tool` and `--rename-tool`.
 - OTLP/JSON reader for the OpenInference, OpenTelemetry GenAI and Traceloop/OpenLLMetry conventions: files, directories, gzip and stdin; one trace set split by `--eval-filter`.
 - Text, JSON and Markdown output, `--save` for baselines, and `--trace-url` links into tracing tools.

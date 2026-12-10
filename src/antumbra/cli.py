@@ -45,6 +45,11 @@ ALL_GAPS = sys.maxsize
 T = TypeVar("T")
 
 
+class GroupBy(StrEnum):
+    trace = "trace"
+    session = "session"
+
+
 class Format(StrEnum):
     text = "text"
     json = "json"
@@ -68,6 +73,13 @@ EvalFilter = Annotated[
     typer.Option(
         help="With --traces: runs with this span or resource attribute are evals, e.g. "
         "deployment.environment=eval. The rest are production."
+    ),
+]
+GroupByOpt = Annotated[
+    GroupBy,
+    typer.Option(
+        help="What one run is: a trace, or a session (traces sharing session.id or "
+        "gen_ai.conversation.id, so a multi-turn conversation counts once)."
     ),
 ]
 Ngram = Annotated[int, typer.Option(min=1, help="Path detail level: tool-name n-gram size.")]
@@ -162,6 +174,7 @@ class Inputs:
     evals: Path | None
     traces: Path | None
     eval_filter: str | None
+    group_by: GroupBy = GroupBy.trace
 
     def read(self, limit: int, warnings: list[str]) -> tuple[list[Run], list[Run]]:
         """(production runs, eval runs), from --prod and --evals or from --traces."""
@@ -173,16 +186,23 @@ class Inputs:
             key, sep, value = self.eval_filter.partition("=")
             if not (key and sep and value):
                 raise ValueError("--eval-filter must look like KEY=VALUE")
-            return split_runs(self.traces, (key, value), max_file_bytes=limit, warnings=warnings)
+            return split_runs(
+                self.traces,
+                (key, value),
+                max_file_bytes=limit,
+                warnings=warnings,
+                by_session=self.group_by is GroupBy.session,
+            )
         if self.eval_filter is not None:
             raise ValueError("--eval-filter only works with --traces")
         if self.prod is None or self.evals is None:
             raise ValueError("give --prod and --evals, or --traces with --eval-filter")
         if self.prod == STDIN and self.evals == STDIN:
             raise ValueError("only one of --prod and --evals can read stdin")
+        by_session = self.group_by is GroupBy.session
         return (
-            read_runs(self.prod, max_file_bytes=limit, warnings=warnings),
-            read_runs(self.evals, max_file_bytes=limit, warnings=warnings),
+            read_runs(self.prod, max_file_bytes=limit, warnings=warnings, by_session=by_session),
+            read_runs(self.evals, max_file_bytes=limit, warnings=warnings, by_session=by_session),
         )
 
 
@@ -210,6 +230,11 @@ def _analyze(
 ) -> CoverageResult:
     warnings: list[str] = []
     template = check_template(trace_url) if trace_url is not None else None
+    if template is not None and inputs.group_by is GroupBy.session:
+        warnings.append(
+            "With --group-by session, example run ids of sessions are hashes, not trace ids, "
+            "so their --trace-url links will not resolve."
+        )
     prod_runs, eval_runs = inputs.read(max_file_size * MIB, warnings)
     result = compute_coverage(
         prod_runs,
@@ -223,7 +248,9 @@ def _analyze(
     )
     if template is not None:
         result = with_trace_urls(result, template)
-    return result.model_copy(update={"warnings": warnings + result.warnings})
+    return result.model_copy(
+        update={"warnings": warnings + result.warnings, "run_unit": inputs.group_by.value}
+    )
 
 
 def _save(result: CoverageResult, path: Path | None) -> None:
@@ -255,6 +282,7 @@ def analyze(
     evals: Evals = None,
     traces: Traces = None,
     eval_filter: EvalFilter = None,
+    group_by: GroupByOpt = GroupBy.trace,
     ngram: Ngram = 2,
     outcomes: Outcomes = False,
     collapse_repeats: CollapseRepeats = False,
@@ -268,7 +296,7 @@ def analyze(
     rename_tool: RenameTool = None,
 ) -> None:
     """Compare production trajectories against eval trajectories and report coverage."""
-    inputs = Inputs(prod, evals, traces, eval_filter)
+    inputs = Inputs(prod, evals, traces, eval_filter, group_by)
     result = _guard(
         lambda: _analyze(
             inputs,
@@ -298,6 +326,7 @@ def check(
     evals: Evals = None,
     traces: Traces = None,
     eval_filter: EvalFilter = None,
+    group_by: GroupByOpt = GroupBy.trace,
     min_coverage: Annotated[
         float | None,
         typer.Option(min=0.0, max=1.0, help="Fail if coverage is below this share, e.g. 0.6."),
@@ -344,7 +373,7 @@ def check(
         lambda: check_settings(min_coverage, baseline is not None, max_new_gap, min_common_coverage)
     )
     base = _load_baseline(baseline) if baseline is not None else None
-    inputs = Inputs(prod, evals, traces, eval_filter)
+    inputs = Inputs(prod, evals, traces, eval_filter, group_by)
     full = _guard(
         lambda: _analyze(
             inputs,
@@ -393,6 +422,7 @@ def suggest(
     evals: Evals = None,
     traces: Traces = None,
     eval_filter: EvalFilter = None,
+    group_by: GroupByOpt = GroupBy.trace,
     ngram: Ngram = 2,
     outcomes: Outcomes = False,
     collapse_repeats: CollapseRepeats = False,
@@ -406,7 +436,7 @@ def suggest(
     rename_tool: RenameTool = None,
 ) -> None:
     """List the eval cases to write next: one per uncovered family, largest first."""
-    inputs = Inputs(prod, evals, traces, eval_filter)
+    inputs = Inputs(prod, evals, traces, eval_filter, group_by)
     result = _guard(
         lambda: _analyze(
             inputs,

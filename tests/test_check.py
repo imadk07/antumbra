@@ -54,6 +54,10 @@ def test_check_refuses_unusable_settings() -> None:
         run_check(result)
     with pytest.raises(ValueError, match="same --ngram"):
         run_check(result, baseline=coverage(1, {}, n=1))
+    with pytest.raises(ValueError, match="same --group-by"):
+        run_check(
+            result, min_coverage=0, baseline=result.model_copy(update={"run_unit": "session"})
+        )
 
 
 def test_baseline_with_other_tool_rules_is_refused() -> None:

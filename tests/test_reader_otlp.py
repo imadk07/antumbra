@@ -246,3 +246,36 @@ def test_traceloop_tools_agents_and_llm_calls(tmp_path: Path) -> None:
     assert tool_names(run.steps) == ["lookup_order", "ask_user"]
     assert run.steps[2].status == "error"
     assert "SECRET_USER_TEXT" not in run.model_dump_json()
+
+
+def test_group_by_session_joins_turns_and_never_keeps_the_session_id(tmp_path: Path) -> None:
+    def turn(trace: str, tool: str, t: int, attrs: dict[str, str]) -> dict[str, object]:
+        return synth.span(
+            trace,
+            f"{trace}-s",
+            tool,
+            start_ns=t,
+            end_ns=t + 1,
+            attrs={"openinference.span.kind": "TOOL", **attrs},
+        )
+
+    spans = [
+        turn("t2", "ask_user", 20, {"session.id": "SECRET_USER_TEXT"}),
+        turn("t1", "lookup_order", 10, {"session.id": "SECRET_USER_TEXT", "env": "eval"}),
+        turn("t3", "search_kb", 30, {"gen_ai.conversation.id": "other-session"}),
+        turn("t4", "search_kb", 40, {}),
+    ]
+    (tmp_path / "t.json").write_text(json.dumps(synth.request(spans)))
+
+    runs = read_runs(tmp_path, by_session=True)
+    prod, evals = split_runs(tmp_path, ("env", "eval"), by_session=True)
+
+    assert sorted(tool_names(r.steps) for r in runs) == [
+        ["lookup_order", "ask_user"],
+        ["search_kb"],
+        ["search_kb"],
+    ]
+    assert [tool_names(r.steps) for r in evals] == [["lookup_order", "ask_user"]]
+    assert len(prod) == 2
+    assert len(read_runs(tmp_path)) == 4
+    assert "SECRET_USER_TEXT" not in json.dumps([r.model_dump() for r in runs])

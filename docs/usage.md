@@ -28,6 +28,7 @@ All three take the same inputs and path options.
 | --- | --- |
 | `--prod PATH`, `--evals PATH` | Production and eval-run traces: an OTLP/JSON file, a directory of them, or `-` for stdin (only one of the two). |
 | `--traces PATH --eval-filter KEY=VALUE` | One trace set; runs where any span or resource has that attribute value are evals, the rest are production. |
+| `--group-by trace\|session` | Default `trace`: one trace is one run. `session` joins the traces that share a `session.id` (OpenInference) or `gen_ai.conversation.id` (GenAI) into one run, so a multi-turn conversation counts once; a trace without one stays its own run. The session id is hashed at once and never kept: a session run's id is `session-` and that hash, so `--trace-url` links do not resolve for it. |
 | `--max-file-size MIB` | Default 512. The largest `.json` file read whole; larger files are only read as JSON Lines, which streams. Also caps the length of one JSON Lines line. |
 
 ### Path detail
@@ -61,7 +62,7 @@ Path detail can move the coverage number a lot. Try the report with and without 
 | `--baseline FILE --max-drop SHARE` | Coverage fell more than `SHARE` (default 0.02) since a result saved with `--save`. |
 | `--baseline FILE --max-new-gap SHARE` | A family that was not a gap in the baseline now is, and holds more than `SHARE` of traffic. |
 
-Give at least one of `--min-coverage`, `--min-common-coverage` or `--baseline`. Coverage is compared as a point estimate; the confidence interval is in the report, so a reviewer can judge whether a small change is noise. A baseline must use the same `--ngram`, `--outcomes`, `--collapse-repeats`, `--ignore-tool` and `--rename-tool` settings, so families can be matched; `check` refuses one that does not.
+Give at least one of `--min-coverage`, `--min-common-coverage` or `--baseline`. Coverage is compared as a point estimate; the confidence interval is in the report, so a reviewer can judge whether a small change is noise. A baseline must use the same `--group-by`, `--ngram`, `--outcomes`, `--collapse-repeats`, `--ignore-tool` and `--rename-tool` settings, so families can be matched; `check` refuses one that does not.
 
 ## Reading the report
 
@@ -117,6 +118,7 @@ The action runs `check` (or `analyze` when no gate is set), writes the Markdown 
 | `baseline` | | An earlier `result-file` to compare against. |
 | `max-drop` | `0.02` | With `baseline`, the largest allowed fall in coverage. |
 | `max-new-gap` | | With `baseline`, fail on a new gap above this share. |
+| `group-by` | `trace` | `session` to count a multi-turn conversation as one run. |
 | `ngram` | `2` | Path detail level. |
 | `outcomes`, `collapse-repeats` | `false` | Set to `"true"` to enable. |
 | `top` | `10` | Number of gaps listed. |
@@ -145,7 +147,7 @@ Exported: `read_runs`, `split_runs`, `compute_coverage`, `run_check`, `render_su
 
 ## Getting traces in
 
-Antumbra reads OTLP/JSON: a file, a directory of `.json`, `.jsonl`, `.json.gz` or `.jsonl.gz` files, or `-` for stdin. Tool calls are recognised by the [OpenInference](https://github.com/Arize-ai/openinference) convention (`openinference.span.kind` = `TOOL` or `RETRIEVER`) the [OpenTelemetry GenAI](https://opentelemetry.io/docs/specs/semconv/gen-ai/) convention (`gen_ai.operation.name` = `execute_tool`), and the [Traceloop/OpenLLMetry](https://github.com/traceloop/openllmetry) convention (`traceloop.span.kind` = `tool`; the tool name is `traceloop.entity.name`, or the span name without its `.tool` suffix). Spans are grouped into runs by trace id.
+Antumbra reads OTLP/JSON: a file, a directory of `.json`, `.jsonl`, `.json.gz` or `.jsonl.gz` files, or `-` for stdin. Tool calls are recognised by the [OpenInference](https://github.com/Arize-ai/openinference) convention (`openinference.span.kind` = `TOOL` or `RETRIEVER`) the [OpenTelemetry GenAI](https://opentelemetry.io/docs/specs/semconv/gen-ai/) convention (`gen_ai.operation.name` = `execute_tool`), and the [Traceloop/OpenLLMetry](https://github.com/traceloop/openllmetry) convention (`traceloop.span.kind` = `tool`; the tool name is `traceloop.entity.name`, or the span name without its `.tool` suffix). Spans are grouped into runs by trace id, or by session with `--group-by session`.
 
 **Production and eval traces in separate places:** `--prod DIR --evals DIR`.
 

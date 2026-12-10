@@ -63,6 +63,11 @@ def run_check(
                 f"--baseline was made with {baseline.method}, this run uses {result.method}; "
                 "use the same --ngram, --outcomes and --collapse-repeats"
             )
+        if baseline.run_unit != result.run_unit:
+            raise ValueError(
+                f"--baseline counted one run per {baseline.run_unit}, this run counts one per "
+                f"{result.run_unit}; use the same --group-by"
+            )
         if baseline.tool_rules != result.tool_rules:
             raise ValueError(
                 "--baseline was made with different --ignore-tool or --rename-tool rules; "

@@ -35,6 +35,9 @@ inputs:
   max-new-gap:
     description: With baseline, fail if a newly uncovered family holds more than this share of traffic.
     default: ""
+  group-by:
+    description: What one run is, trace or session (traces sharing session.id or gen_ai.conversation.id).
+    default: "trace"
   ngram:
     description: Path detail level (tool-name n-gram size).
     default: "2"
@@ -87,6 +90,7 @@ runs:
         IN_BASELINE: ${{ inputs.baseline }}
         IN_MAX_DROP: ${{ inputs.max-drop }}
         IN_MAX_NEW_GAP: ${{ inputs.max-new-gap }}
+        IN_GROUP_BY: ${{ inputs.group-by }}
         IN_NGRAM: ${{ inputs.ngram }}
         IN_OUTCOMES: ${{ inputs.outcomes }}
         IN_COLLAPSE_REPEATS: ${{ inputs.collapse-repeats }}
@@ -111,7 +115,7 @@ runs:
           args=(analyze)
         fi
         args+=(--format markdown --save "$result" --ngram "$IN_NGRAM" --top "$IN_TOP")
-        args+=(--min-share "$IN_MIN_SHARE")
+        args+=(--min-share "$IN_MIN_SHARE" --group-by "$IN_GROUP_BY")
         [ -z "$IN_PROD" ] || args+=(--prod "$IN_PROD")
         [ -z "$IN_EVALS" ] || args+=(--evals "$IN_EVALS")
         [ -z "$IN_TRACES" ] || args+=(--traces "$IN_TRACES")

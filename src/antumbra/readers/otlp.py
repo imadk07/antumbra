@@ -13,6 +13,7 @@ field, never a value from it.
 """
 
 import gzip
+import hashlib
 import io
 import json
 import os
@@ -71,6 +72,10 @@ STRUCTURAL_KEYS = frozenset(
     }
 )
 
+# Attributes that tie the traces of one multi-turn conversation together.
+# Their values are hashed straight away and never kept or printed.
+SESSION_KEYS = ("session.id", "gen_ai.conversation.id")
+
 JsonObj = dict[str, object]
 AttrMatch = tuple[str, str]
 
@@ -96,13 +101,18 @@ def read_runs(
     *,
     max_file_bytes: int = DEFAULT_MAX_FILE_BYTES,
     warnings: list[str] | None = None,
+    by_session: bool = False,
 ) -> list[Run]:
     """Read every run under ``path``: a file, ``-`` for stdin, or a directory walked recursively.
 
-    A ``.json`` file larger than ``max_file_bytes`` is only read as JSON Lines,
-    never whole. Structural warnings (no trace text) are appended to ``warnings``.
+    A run is one trace, or with ``by_session`` all traces that share a
+    ``session.id`` or ``gen_ai.conversation.id`` (a trace without one stays its
+    own run). A session run's id is ``session-`` and a hash of the session id,
+    which is never kept. A ``.json`` file larger than ``max_file_bytes`` is only
+    read as JSON Lines, never whole. Structural warnings (no trace text) are
+    appended to ``warnings``.
     """
-    runs, _ = _read(path, max_file_bytes, warnings, None)
+    runs, _ = _read(path, max_file_bytes, warnings, None, by_session)
     return runs
 
 
@@ -112,28 +122,38 @@ def split_runs(
     *,
     max_file_bytes: int = DEFAULT_MAX_FILE_BYTES,
     warnings: list[str] | None = None,
+    by_session: bool = False,
 ) -> tuple[list[Run], list[Run]]:
     """Read ``path`` and split it into (production, eval) runs.
 
     A run is an eval run when any of its spans, or a span's resource, has the
     attribute ``match = (key, value)``. Attribute values are compared, never kept.
     """
-    runs, matched = _read(path, max_file_bytes, warnings, match)
+    runs, matched = _read(path, max_file_bytes, warnings, match, by_session)
     evals = [r for r in runs if r.run_id in matched]
     return [r for r in runs if r.run_id not in matched], evals
 
 
 def _read(
-    path: Path, max_file_bytes: int, warnings: list[str] | None, match: AttrMatch | None
+    path: Path,
+    max_file_bytes: int,
+    warnings: list[str] | None,
+    match: AttrMatch | None,
+    by_session: bool = False,
 ) -> tuple[list[Run], set[str]]:
     grouped: dict[str, tuple[str, dict[str, Step]]] = {}
     matched: set[str] = set()
+    session_of: dict[str, str] = {}
     duplicates = 0
     for file in _trace_files(path):
         source = STDIN_NAME if file == STDIN else str(file)
         for request in _iter_requests(file, max_file_bytes):
             for resource_match, raw in _iter_spans(request, match):
                 trace_id, step = _parse_span(raw, file)
+                if by_session and trace_id not in session_of:
+                    session = _session_run_id(raw)
+                    if session is not None:
+                        session_of[trace_id] = session
                 if resource_match or (match is not None and _has_attr(raw, match)):
                     matched.add(_clean(trace_id))
                 _, steps = grouped.setdefault(trace_id, (source, {}))
@@ -146,15 +166,35 @@ def _read(
             f"{_clean(str(path))}: {duplicates} duplicate span id{'s' if duplicates != 1 else ''} "
             "within a trace; kept the first span seen for each."
         )
+    # The unit of a run: its session when grouping by session, else its trace.
+    units: dict[str, tuple[str, list[Step]]] = {}
+    unit_matched: set[str] = set()
+    for trace_id, (source, steps) in grouped.items():
+        unit = session_of.get(trace_id) or _clean(trace_id)
+        units.setdefault(unit, (source, []))[1].extend(steps.values())
+        if _clean(trace_id) in matched:
+            unit_matched.add(unit)
     runs = [
         Run(
-            run_id=_clean(trace_id),
+            run_id=unit,
             source=source,
-            steps=tuple(sorted(steps.values(), key=lambda s: (s.start_ns, s.end_ns, s.span_id))),
+            steps=tuple(sorted(steps, key=lambda s: (s.start_ns, s.end_ns, s.span_id))),
         )
-        for trace_id, (source, steps) in grouped.items()
+        for unit, (source, steps) in units.items()
     ]
-    return sorted(runs, key=lambda r: r.run_id), matched
+    return sorted(runs, key=lambda r: r.run_id), unit_matched
+
+
+def _session_run_id(raw: JsonObj) -> str | None:
+    """``session-`` and a hash of the span's session id, if it has one. The id itself is dropped."""
+    for attr in _list(raw, "attributes"):
+        if attr.get("key") not in SESSION_KEYS:
+            continue
+        value = attr.get("value")
+        text = cast(JsonObj, value).get("stringValue") if isinstance(value, dict) else None
+        if isinstance(text, str) and text:
+            return "session-" + hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+    return None
 
 
 def safe_name(value: str) -> str:

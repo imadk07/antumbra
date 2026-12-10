@@ -125,10 +125,10 @@ Standard instrumentation uses fixed names such as `lookup_order`. If your own in
 Antumbra is pre-alpha and the metric is unvalidated. Known limits today:
 
 - Tool calls are recognised in the OpenInference, OpenTelemetry GenAI and Traceloop/OpenLLMetry conventions only.
-- One run is one trace: multi-turn sessions spread over several traces are split, parallel tool calls are ordered by start time, and sub-agent calls are flattened.
+- A run is one trace, or one session with `--group-by session`. Parallel tool calls are ordered by start time, and sub-agent calls are flattened.
 - Coverage is necessary, not sufficient: an eval that takes the right path but checks nothing still counts as covering it.
 
-The roadmap is in the [design spec](https://github.com/imadk07/antumbra/blob/main/docs/spec.md): outcome-aware clustering of paths, session-level runs, more trace conventions, and a published validation study.
+The roadmap is in the [design spec](https://github.com/imadk07/antumbra/blob/main/docs/spec.md): outcome-aware clustering of paths, more trace conventions, and a published validation study.
 
 ## Contributing
 

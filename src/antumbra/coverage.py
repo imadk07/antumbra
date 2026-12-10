@@ -83,6 +83,7 @@ class CoverageResult(BaseModel):
     ci_method: str = "wilson"
     ngram_n: int
     method: str
+    run_unit: str = "trace"
     tool_rules: list[str] = []
     common: CommonCoverage | None = None
     unseen_estimate: float | None = None
