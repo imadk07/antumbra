@@ -1,7 +1,8 @@
 """OTLP/JSON trace reader.
 
 Reads files written by the OpenTelemetry Collector file exporter (JSON Lines,
-one ExportTraceServiceRequest per line) or a single pretty-printed request.
+one ExportTraceServiceRequest per line) or a single pretty-printed request,
+plain or gzip-compressed, or the same from standard input (path ``-``).
 Understands OpenInference and OpenTelemetry GenAI semantic conventions.
 
 Privacy: only structural fields are copied into the model. Attribute values
@@ -11,16 +12,23 @@ so they cannot rewrite the terminal. Error messages name the file, line and
 field, never a value from it.
 """
 
+import gzip
+import io
 import json
 import os
 import re
-from collections.abc import Iterator
+import sys
+import zlib
+from collections.abc import Generator, Iterator
+from contextlib import contextmanager
 from pathlib import Path
-from typing import cast
+from typing import TextIO, cast
 
 from antumbra.model import Run, Step, StepKind
 
-TRACE_SUFFIXES = {".json", ".jsonl"}
+TRACE_SUFFIXES = (".json", ".jsonl", ".json.gz", ".jsonl.gz")
+STDIN = Path("-")
+STDIN_NAME = "<stdin>"
 
 _OPENINFERENCE_KINDS: dict[str, StepKind] = {
     "TOOL": "tool",
@@ -52,6 +60,7 @@ STRUCTURAL_KEYS = frozenset(
 )
 
 JsonObj = dict[str, object]
+AttrMatch = tuple[str, str]
 
 # C0/C1 controls, zero-width and bidi-override characters.
 _UNSAFE_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069]")
@@ -76,19 +85,46 @@ def read_runs(
     max_file_bytes: int = DEFAULT_MAX_FILE_BYTES,
     warnings: list[str] | None = None,
 ) -> list[Run]:
-    """Read every run under ``path`` (a file, or a directory walked recursively).
+    """Read every run under ``path``: a file, ``-`` for stdin, or a directory walked recursively.
 
     A ``.json`` file larger than ``max_file_bytes`` is only read as JSON Lines,
     never whole. Structural warnings (no trace text) are appended to ``warnings``.
     """
-    files = _trace_files(path)
+    runs, _ = _read(path, max_file_bytes, warnings, None)
+    return runs
+
+
+def split_runs(
+    path: Path,
+    match: AttrMatch,
+    *,
+    max_file_bytes: int = DEFAULT_MAX_FILE_BYTES,
+    warnings: list[str] | None = None,
+) -> tuple[list[Run], list[Run]]:
+    """Read ``path`` and split it into (production, eval) runs.
+
+    A run is an eval run when any of its spans, or a span's resource, has the
+    attribute ``match = (key, value)``. Attribute values are compared, never kept.
+    """
+    runs, matched = _read(path, max_file_bytes, warnings, match)
+    evals = [r for r in runs if r.run_id in matched]
+    return [r for r in runs if r.run_id not in matched], evals
+
+
+def _read(
+    path: Path, max_file_bytes: int, warnings: list[str] | None, match: AttrMatch | None
+) -> tuple[list[Run], set[str]]:
     grouped: dict[str, tuple[str, dict[str, Step]]] = {}
+    matched: set[str] = set()
     duplicates = 0
-    for file in files:
+    for file in _trace_files(path):
+        source = STDIN_NAME if file == STDIN else str(file)
         for request in _iter_requests(file, max_file_bytes):
-            for raw in _iter_spans(request):
+            for resource_match, raw in _iter_spans(request, match):
                 trace_id, step = _parse_span(raw, file)
-                _, steps = grouped.setdefault(trace_id, (str(file), {}))
+                if resource_match or (match is not None and _has_attr(raw, match)):
+                    matched.add(_clean(trace_id))
+                _, steps = grouped.setdefault(trace_id, (source, {}))
                 if step.span_id in steps:
                     duplicates += 1
                 else:
@@ -106,7 +142,7 @@ def read_runs(
         )
         for trace_id, (source, steps) in grouped.items()
     ]
-    return sorted(runs, key=lambda r: r.run_id)
+    return sorted(runs, key=lambda r: r.run_id), matched
 
 
 def safe_name(value: str) -> str:
@@ -122,6 +158,8 @@ def _clean(value: str) -> str:
 
 
 def _trace_files(path: Path) -> list[Path]:
+    if path == STDIN:
+        return [STDIN]
     if not path.exists():
         raise TraceReadError(f"{path}: no such file or directory")
     if path.is_file():
@@ -135,7 +173,7 @@ def _trace_files(path: Path) -> list[Path]:
     for dirpath, _dirs, names in os.walk(path, onerror=unreadable):
         for name in names:
             file = Path(dirpath) / name
-            if file.suffix not in TRACE_SUFFIXES:
+            if not name.endswith(TRACE_SUFFIXES):
                 continue
             if file.is_symlink() and not file.resolve().is_relative_to(root):
                 raise TraceReadError(
@@ -144,7 +182,7 @@ def _trace_files(path: Path) -> list[Path]:
             if file.is_file():
                 files.append(file)
     if not files:
-        raise TraceReadError(f"{path}: no .json or .jsonl trace files found")
+        raise TraceReadError(f"{path}: no .json, .jsonl or .gz trace files found")
     return sorted(files)
 
 
@@ -160,66 +198,90 @@ def _parse_json(text: str, where: str) -> object:
         raise TraceReadError(f"{where}: invalid JSON value") from None
 
 
-def _iter_lines(file: Path, max_line_bytes: int) -> Iterator[JsonObj]:
-    """Stream a JSON Lines file, one request per line, without holding the file in memory.
-
-    A line longer than ``max_line_bytes`` (counted in characters) is refused
-    rather than read whole.
-    """
+@contextmanager
+def _open_text(file: Path) -> Generator[TextIO]:
+    """The file (or stdin) as UTF-8 text, decompressed if its name ends in ``.gz``."""
+    where = STDIN_NAME if file == STDIN else str(file)
     try:
-        with file.open(encoding="utf-8") as handle:
-            lineno = 0
-            while line := handle.readline(max_line_bytes + 1):
-                lineno += 1
-                where = f"{file}:{lineno}"
-                if len(line) > max_line_bytes:
-                    raise TraceReadError(f"{where}: line longer than --max-file-size")
-                if line.strip():
-                    yield _as_request(_parse_json(line, where), where)
+        if file == STDIN:
+            buffer = getattr(sys.stdin, "buffer", None)
+            yield io.TextIOWrapper(buffer, encoding="utf-8") if buffer else sys.stdin
+        elif file.name.endswith(".gz"):
+            with gzip.open(file, "rt", encoding="utf-8") as handle:
+                yield handle
+        else:
+            with file.open(encoding="utf-8") as handle:
+                yield handle
     except UnicodeDecodeError:
-        raise TraceReadError(f"{file}: not valid UTF-8") from None
+        raise TraceReadError(f"{where}: not valid UTF-8") from None
+    except (EOFError, zlib.error, gzip.BadGzipFile):
+        raise TraceReadError(f"{where}: not a valid gzip file") from None
     except OSError as e:
-        raise TraceReadError(f"{file}: cannot read file ({type(e).__name__})") from None
+        raise TraceReadError(f"{where}: cannot read file ({type(e).__name__})") from None
+
+
+def _lines(head: str, handle: TextIO | None, max_len: int) -> Iterator[str]:
+    """Lines of ``head`` and then of ``handle``, reading no line past ``max_len + 1`` chars.
+
+    ``head`` is text already read from ``handle``; its last line may continue there.
+    """
+    buffered = io.StringIO(head)
+    while line := buffered.readline():
+        room = max_len + 1 - len(line)
+        if handle is not None and not line.endswith("\n") and room > 0:
+            line += handle.readline(room)
+        yield line
+    if handle is not None:
+        while line := handle.readline(max_len + 1):
+            yield line
+
+
+def _parse_lines(lines: Iterator[str], where: str, max_len: int) -> Iterator[JsonObj]:
+    """One request per non-blank line. A line longer than ``max_len`` chars is refused."""
+    for lineno, line in enumerate(lines, start=1):
+        at = f"{where}:{lineno}"
+        if len(line) > max_len:
+            raise TraceReadError(f"{at}: line longer than --max-file-size")
+        if line.strip():
+            yield _as_request(_parse_json(line, at), at)
 
 
 def _iter_requests(file: Path, max_file_bytes: int) -> Iterator[JsonObj]:
-    if file.suffix == ".jsonl":
-        yield from _iter_lines(file, max_file_bytes)
-        return
-    try:
-        size = file.stat().st_size
-    except OSError as e:
-        raise TraceReadError(f"{file}: cannot read file ({type(e).__name__})") from None
-    if size > max_file_bytes:
-        # Too big to hold whole: accept it only as JSON Lines, which streams.
+    """The requests in one file. Memory use stays near ``max_file_bytes`` characters.
+
+    ``.jsonl`` is always JSON Lines. Anything else is one request, or JSON Lines
+    under another name (the Collector file exporter writes JSON Lines to
+    ``.json``): read up to the limit and parse it whole if it fits; otherwise it
+    must be JSON Lines, which streams.
+    """
+    where = STDIN_NAME if file == STDIN else str(file)
+    with _open_text(file) as handle:
+        if file.name.removesuffix(".gz").endswith(".jsonl"):
+            yield from _parse_lines(_lines("", handle, max_file_bytes), where, max_file_bytes)
+            return
+        head = handle.read(max_file_bytes + 1)
+        if len(head) <= max_file_bytes:
+            try:
+                whole = _parse_json(head, where)
+            except TraceReadError:
+                yield from _parse_lines(_lines(head, None, max_file_bytes), where, max_file_bytes)
+                return
+            yield _as_request(whole, where)
+            return
         yielded = False
         try:
-            for request in _iter_lines(file, max_file_bytes):
+            for request in _parse_lines(
+                _lines(head, handle, max_file_bytes), where, max_file_bytes
+            ):
                 yielded = True
                 yield request
         except TraceReadError:
             if yielded:
                 raise
             raise TraceReadError(
-                f"{file}: larger than --max-file-size and not JSON Lines; "
+                f"{where}: larger than --max-file-size and not JSON Lines; "
                 "convert it to .jsonl or raise --max-file-size"
             ) from None
-        return
-    # A ``.json`` file is one request, or JSON Lines under a .json name (the
-    # Collector file exporter does this). Try the whole file first.
-    try:
-        text = file.read_text(encoding="utf-8")
-    except UnicodeDecodeError:
-        raise TraceReadError(f"{file}: not valid UTF-8") from None
-    except OSError as e:
-        raise TraceReadError(f"{file}: cannot read file ({type(e).__name__})") from None
-    try:
-        whole = _parse_json(text, str(file))
-    except TraceReadError:
-        del text
-        yield from _iter_lines(file, max_file_bytes)
-        return
-    yield _as_request(whole, str(file))
 
 
 def _as_request(obj: object, where: str) -> JsonObj:
@@ -235,13 +297,43 @@ def _list(obj: JsonObj, key: str) -> list[JsonObj]:
     return [cast(JsonObj, v) for v in cast(list[object], value) if isinstance(v, dict)]
 
 
-def _iter_spans(request: JsonObj) -> Iterator[JsonObj]:
+def _iter_spans(request: JsonObj, match: AttrMatch | None) -> Iterator[tuple[bool, JsonObj]]:
+    """(resource has the ``match`` attribute, span) for every span in the request."""
     for resource_spans in _list(request, "resourceSpans"):
+        resource = resource_spans.get("resource")
+        resource_match = (
+            match is not None
+            and isinstance(resource, dict)
+            and _has_attr(cast(JsonObj, resource), match)
+        )
         scopes = _list(resource_spans, "scopeSpans") or _list(
             resource_spans, "instrumentationLibrarySpans"
         )
         for scope_spans in scopes:
-            yield from _list(scope_spans, "spans")
+            for raw in _list(scope_spans, "spans"):
+                yield resource_match, raw
+
+
+def _has_attr(obj: JsonObj, match: AttrMatch) -> bool:
+    """Whether ``obj`` has attribute ``key`` with a scalar value equal to ``value``.
+
+    The value is compared as text and never kept. Booleans compare as ``true`` or ``false``.
+    """
+    key, expected = match
+    for attr in _list(obj, "attributes"):
+        if attr.get("key") != key:
+            continue
+        value = attr.get("value")
+        if not isinstance(value, dict):
+            continue
+        typed = cast(JsonObj, value)
+        for kind in ("stringValue", "intValue", "doubleValue", "boolValue"):
+            raw = typed.get(kind)
+            if isinstance(raw, bool):
+                raw = "true" if raw else "false"
+            if raw is not None and str(raw) == expected:
+                return True
+    return False
 
 
 def _structural_attrs(obj: JsonObj) -> dict[str, str]:
