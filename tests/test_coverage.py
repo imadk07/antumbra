@@ -1,7 +1,7 @@
 import pytest
 from helpers import make_run
 
-from antumbra.coverage import compute_coverage
+from antumbra.coverage import compute_coverage, run_families
 from antumbra.paths import ToolNames
 
 
@@ -142,3 +142,5 @@ def test_max_edits_merges_near_paths_into_the_largest_family_without_chaining() 
     assert [g.path for g in near.gaps] == ["a > b > b > b"]
     assert [f.path for f in near.eval_only] == ["x > y > z"]
     assert near.method == "tool-ngram-bag(n=2, max-edits=1)"
+    by_run = {r.run_id: r.covered for r in run_families(prod, evals, max_edits=1)}
+    assert sum(by_run.values()) == 7 and not by_run["c0"]

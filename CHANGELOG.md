@@ -16,7 +16,7 @@ The first public release, planned as `v0.1.0`.
 - Path options: `--ngram`, `--outcomes` (mark failed steps), `--collapse-repeats`, `--max-edits` (merge near-identical paths), `--ignore-tool` and `--rename-tool`.
 - OTLP/JSON reader for the OpenInference, OpenTelemetry GenAI and Traceloop/OpenLLMetry conventions: files, directories, gzip and stdin; one trace set split by `--eval-filter`.
 - Text, JSON and Markdown output, `--save` for baselines, and `--trace-url` links into tracing tools.
-- A GitHub Action that writes the report to the job summary, and a typed Python API.
+- A GitHub Action that writes the report to the job summary, and a typed Python API, including `run_families` to join each run's family and coverage with your own labels.
 
 ### Fixed during field tests
 

@@ -145,7 +145,15 @@ print(render_summary(result))
 print(run_check(result, min_coverage=0.6).passed)
 ```
 
-Exported: `read_runs`, `split_runs`, `compute_coverage`, `run_check`, `render_summary`, `render_markdown`, and the `CoverageResult`, `CommonCoverage`, `Gap`, `EvalOnlyFamily`, `CheckOutcome`, `Run`, `Step` and `ToolNames` models. The package is typed (`py.typed`), and `python -m antumbra` works like the `antumbra` command. The JSON result has a `schema_version` field, which changes when the format does, and stable `family_id`s, so results can be diffed across runs.
+To check whether failures concentrate where your evals are missing, join each run's family and coverage with your own per-run labels:
+
+```python
+from antumbra import run_families
+
+covered = {r.run_id: r.covered for r in run_families(prod_runs, eval_runs, outcomes=True)}
+```
+
+Exported: `read_runs`, `split_runs`, `compute_coverage`, `run_families`, `run_check`, `render_summary`, `render_markdown`, and the `CoverageResult`, `CommonCoverage`, `RunFamily`, `Gap`, `EvalOnlyFamily`, `CheckOutcome`, `Run`, `Step` and `ToolNames` models. The package is typed (`py.typed`), and `python -m antumbra` works like the `antumbra` command. The JSON result has a `schema_version` field, which changes when the format does, and stable `family_id`s, so results can be diffed across runs.
 
 ## Getting traces in
 

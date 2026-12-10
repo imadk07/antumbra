@@ -198,6 +198,93 @@ def _no_tools_warning(which: str) -> str:
     )
 
 
+@dataclass
+class _Groups:
+    families: dict[FamilyKey, _Family]
+    eval_families: dict[FamilyKey, _Family]
+    eval_paths: list[AbstractPath]
+    prod_has_tools: bool
+    prod_has_tool_spans: bool
+
+    @property
+    def eval_keys(self) -> set[FamilyKey]:
+        return set(self.eval_families)
+
+
+def _group(
+    prod: Sequence[Run],
+    evals: Sequence[Run],
+    *,
+    ngram_n: int,
+    tool_names: ToolNames | None,
+    outcomes: bool,
+    collapse_repeats: bool,
+    max_edits: int,
+) -> _Groups:
+    """Production and eval runs grouped into path families."""
+
+    def path_of(run: Run) -> AbstractPath:
+        return build_path(run, tool_names, outcomes=outcomes, collapse_repeats=collapse_repeats)
+
+    eval_paths = [path_of(r) for r in evals]
+    eval_families: dict[FamilyKey, _Family] = {}
+    for run, path in zip(evals, eval_paths, strict=True):
+        eval_families.setdefault(ngram_key(path, ngram_n), _Family()).add(run, path)
+    families: dict[FamilyKey, _Family] = {}
+    prod_has_tools = prod_has_tool_spans = False
+    for run in prod:
+        path = path_of(run)
+        prod_has_tools = prod_has_tools or bool(path)
+        prod_has_tool_spans = prod_has_tool_spans or bool(build_path(run))
+        families.setdefault(ngram_key(path, ngram_n), _Family()).add(run, path, tool_names)
+    if max_edits > 0:
+        families, eval_families = _merge_near_paths(families, eval_families, max_edits)
+    return _Groups(families, eval_families, eval_paths, prod_has_tools, prod_has_tool_spans)
+
+
+class RunFamily(BaseModel):
+    """The family one production run falls in, and whether any eval run covers it."""
+
+    run_id: str
+    family_id: str
+    covered: bool
+
+
+def run_families(
+    prod: Sequence[Run],
+    evals: Sequence[Run],
+    *,
+    ngram_n: int = 2,
+    tool_names: ToolNames | None = None,
+    outcomes: bool = False,
+    collapse_repeats: bool = False,
+    max_edits: int = 0,
+) -> list[RunFamily]:
+    """Each production run's family and coverage, with the same options as ``compute_coverage``.
+
+    Use it to join coverage with your own per-run labels, such as failures.
+    """
+    groups = _group(
+        prod,
+        evals,
+        ngram_n=ngram_n,
+        tool_names=tool_names,
+        outcomes=outcomes,
+        collapse_repeats=collapse_repeats,
+        max_edits=max_edits,
+    )
+    return sorted(
+        (
+            RunFamily(
+                run_id=run_id, family_id=family_id(key, ngram_n), covered=key in groups.eval_keys
+            )
+            for key, family in groups.families.items()
+            for run_id in family.run_ids
+        ),
+        key=lambda r: r.run_id,
+    )
+
+
 def compute_coverage(
     prod: Sequence[Run],
     evals: Sequence[Run],
@@ -222,25 +309,18 @@ def compute_coverage(
     if not prod:
         raise ValueError("no production runs")
 
-    def path_of(run: Run) -> AbstractPath:
-        return build_path(run, tool_names, outcomes=outcomes, collapse_repeats=collapse_repeats)
-
-    eval_paths = [path_of(r) for r in evals]
-    eval_families: dict[FamilyKey, _Family] = {}
-    for run, path in zip(evals, eval_paths, strict=True):
-        eval_families.setdefault(ngram_key(path, ngram_n), _Family()).add(run, path)
-
-    families: dict[FamilyKey, _Family] = {}
-    prod_has_tools = False
-    prod_has_tool_spans = False
-    for run in prod:
-        path = path_of(run)
-        prod_has_tools = prod_has_tools or bool(path)
-        prod_has_tool_spans = prod_has_tool_spans or bool(build_path(run))
-        families.setdefault(ngram_key(path, ngram_n), _Family()).add(run, path, tool_names)
-    if max_edits > 0:
-        families, eval_families = _merge_near_paths(families, eval_families, max_edits)
-    eval_keys = eval_families.keys()
+    groups = _group(
+        prod,
+        evals,
+        ngram_n=ngram_n,
+        tool_names=tool_names,
+        outcomes=outcomes,
+        collapse_repeats=collapse_repeats,
+        max_edits=max_edits,
+    )
+    families, eval_families, eval_keys = groups.families, groups.eval_families, groups.eval_keys
+    eval_paths, prod_has_tools = groups.eval_paths, groups.prod_has_tools
+    prod_has_tool_spans = groups.prod_has_tool_spans
     covered_runs = sum(len(f.run_ids) for key, f in families.items() if key in eval_keys)
 
     n = len(prod)
