@@ -115,3 +115,14 @@ def test_check_exit_codes_at_the_threshold(tmp_path: Path) -> None:
     assert failed.exit_code == 1
     assert "Coverage 64.0% is below the minimum 65.0%" in failed.output
     assert CoverageResult.model_validate_json(saved.read_text()).coverage == 0.64
+
+
+def test_reads_evals_from_stdin() -> None:
+    evals = (DEMO / "evals" / "traces.jsonl").read_text()
+
+    result = runner.invoke(
+        app, ["analyze", "--prod", str(DEMO / "prod"), "--evals", "-"], input=evals
+    )
+
+    assert result.exit_code == 0, result.output
+    assert result.output.splitlines()[0] == "Production runs: 200    Eval runs: 10"

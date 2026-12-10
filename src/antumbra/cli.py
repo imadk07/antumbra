@@ -2,6 +2,7 @@
 
 import sys
 from collections.abc import Callable
+from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, NoReturn, TypeVar
@@ -12,7 +13,14 @@ from pydantic import ValidationError
 from antumbra import __version__
 from antumbra.check import CheckOutcome, run_check
 from antumbra.coverage import CoverageResult, compute_coverage
-from antumbra.readers.otlp import DEFAULT_MAX_FILE_BYTES, TraceReadError, read_runs
+from antumbra.model import Run
+from antumbra.readers.otlp import (
+    DEFAULT_MAX_FILE_BYTES,
+    STDIN,
+    TraceReadError,
+    read_runs,
+    split_runs,
+)
 from antumbra.report.links import check_template, with_trace_urls
 from antumbra.report.markdown import render_check_markdown, render_markdown
 from antumbra.report.terminal import render_summary
@@ -41,10 +49,23 @@ class Format(StrEnum):
 
 
 Prod = Annotated[
-    Path, typer.Option(help="Production traces: an OTLP/JSON file or a directory of them.")
+    Path | None,
+    typer.Option(help="Production traces: an OTLP/JSON file, a directory of them, or - for stdin."),
 ]
 Evals = Annotated[
-    Path, typer.Option(help="Eval-run traces: an OTLP/JSON file or a directory of them.")
+    Path | None,
+    typer.Option(help="Eval-run traces: an OTLP/JSON file, a directory of them, or - for stdin."),
+]
+Traces = Annotated[
+    Path | None,
+    typer.Option(help="Production and eval traces together; split them with --eval-filter."),
+]
+EvalFilter = Annotated[
+    str | None,
+    typer.Option(
+        help="With --traces: runs with this span or resource attribute are evals, e.g. "
+        "deployment.environment=eval. The rest are production."
+    ),
 ]
 Ngram = Annotated[int, typer.Option(min=1, help="Path detail level: tool-name n-gram size.")]
 Top = Annotated[int, typer.Option(min=1, help="Number of gaps to list.")]
@@ -103,14 +124,42 @@ def _guard(fn: Callable[[], T]) -> T:
         _fail(f"internal error ({type(e).__name__}); no trace content shown", INTERNAL_ERROR)
 
 
+@dataclass(frozen=True)
+class Inputs:
+    prod: Path | None
+    evals: Path | None
+    traces: Path | None
+    eval_filter: str | None
+
+    def read(self, limit: int, warnings: list[str]) -> tuple[list[Run], list[Run]]:
+        """(production runs, eval runs), from --prod and --evals or from --traces."""
+        if self.traces is not None:
+            if self.prod is not None or self.evals is not None:
+                raise ValueError("give either --traces or --prod and --evals, not both")
+            if self.eval_filter is None:
+                raise ValueError("--traces needs --eval-filter KEY=VALUE to tell evals apart")
+            key, sep, value = self.eval_filter.partition("=")
+            if not (key and sep and value):
+                raise ValueError("--eval-filter must look like KEY=VALUE")
+            return split_runs(self.traces, (key, value), max_file_bytes=limit, warnings=warnings)
+        if self.eval_filter is not None:
+            raise ValueError("--eval-filter only works with --traces")
+        if self.prod is None or self.evals is None:
+            raise ValueError("give --prod and --evals, or --traces with --eval-filter")
+        if self.prod == STDIN and self.evals == STDIN:
+            raise ValueError("only one of --prod and --evals can read stdin")
+        return (
+            read_runs(self.prod, max_file_bytes=limit, warnings=warnings),
+            read_runs(self.evals, max_file_bytes=limit, warnings=warnings),
+        )
+
+
 def _analyze(
-    prod: Path, evals: Path, *, ngram: int, top: int, max_file_size: int, trace_url: str | None
+    inputs: Inputs, *, ngram: int, top: int, max_file_size: int, trace_url: str | None
 ) -> CoverageResult:
     warnings: list[str] = []
-    limit = max_file_size * MIB
     template = check_template(trace_url) if trace_url is not None else None
-    prod_runs = read_runs(prod, max_file_bytes=limit, warnings=warnings)
-    eval_runs = read_runs(evals, max_file_bytes=limit, warnings=warnings)
+    prod_runs, eval_runs = inputs.read(max_file_size * MIB, warnings)
     result = compute_coverage(prod_runs, eval_runs, ngram_n=ngram, top=top)
     if template is not None:
         result = with_trace_urls(result, template)
@@ -142,8 +191,10 @@ def _warn(result: CoverageResult) -> None:
 
 @app.command()
 def analyze(
-    prod: Prod,
-    evals: Evals,
+    prod: Prod = None,
+    evals: Evals = None,
+    traces: Traces = None,
+    eval_filter: EvalFilter = None,
     ngram: Ngram = 2,
     top: Top = 10,
     output_format: FormatOpt = Format.text,
@@ -152,9 +203,10 @@ def analyze(
     trace_url: TraceUrl = None,
 ) -> None:
     """Compare production trajectories against eval trajectories and report coverage."""
+    inputs = Inputs(prod, evals, traces, eval_filter)
     result = _guard(
         lambda: _analyze(
-            prod, evals, ngram=ngram, top=top, max_file_size=max_file_size, trace_url=trace_url
+            inputs, ngram=ngram, top=top, max_file_size=max_file_size, trace_url=trace_url
         )
     )
     _save(result, save)
@@ -169,8 +221,10 @@ def analyze(
 
 @app.command()
 def check(
-    prod: Prod,
-    evals: Evals,
+    prod: Prod = None,
+    evals: Evals = None,
+    traces: Traces = None,
+    eval_filter: EvalFilter = None,
     min_coverage: Annotated[
         float | None,
         typer.Option(min=0.0, max=1.0, help="Fail if coverage is below this share, e.g. 0.6."),
@@ -201,10 +255,10 @@ def check(
 ) -> None:
     """Like analyze, then exit 1 if coverage misses a threshold or fell from a baseline."""
     base = _load_baseline(baseline) if baseline is not None else None
+    inputs = Inputs(prod, evals, traces, eval_filter)
     full = _guard(
         lambda: _analyze(
-            prod,
-            evals,
+            inputs,
             ngram=ngram,
             top=ALL_GAPS,
             max_file_size=max_file_size,

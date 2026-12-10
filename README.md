@@ -59,6 +59,42 @@ Exit codes:
 - `2`: bad input, such as a missing path, invalid JSON or no production runs.
 - `3`: an internal error. No trace content is shown; please report it.
 
+## Getting traces in
+
+Antumbra reads OTLP/JSON: a file, a directory of `.json`, `.jsonl`, `.json.gz` or `.jsonl.gz` files, or `-` for stdin.
+
+**Production and eval traces in separate places:** `--prod DIR --evals DIR`.
+
+**Both in one place**, which is common when evals export to the same backend: tag eval runs with an attribute, for example the resource attribute `deployment.environment=eval`, and split on it:
+
+```bash
+antumbra analyze --traces traces/ --eval-filter deployment.environment=eval
+```
+
+A run counts as an eval when any of its spans, or a span's resource, has that attribute value. The value is compared and never stored.
+
+**Writing OTLP/JSON files.** If your agent already exports OpenTelemetry traces, add the [Collector file exporter](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/exporter/fileexporter) next to your existing backend:
+
+```yaml
+receivers:
+  otlp:
+    protocols:
+      grpc:
+      http:
+exporters:
+  file:
+    path: ./traces/prod/traces.jsonl
+    rotation:
+      max_megabytes: 100
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      exporters: [file] # plus the exporter for your tracing backend
+```
+
+The file exporter only compresses with zstd. Antumbra reads gzip, so decompress zstd files through stdin: `zstd -dc traces.jsonl.zst | antumbra analyze --prod - --evals traces/evals/`.
+
 ## What Antumbra keeps from your traces
 
 Only structure: trace and span ids, span kinds, start and end times, status, error type, and **span and tool names**. Attribute values such as prompts, messages, tool arguments, inputs and outputs are never stored or printed, including in error messages.

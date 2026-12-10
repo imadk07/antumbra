@@ -1,3 +1,4 @@
+import gzip
 import json
 from pathlib import Path
 
@@ -5,7 +6,7 @@ import pytest
 
 from antumbra import synth
 from antumbra.model import Step
-from antumbra.readers.otlp import TraceReadError, read_runs
+from antumbra.readers.otlp import TraceReadError, read_runs, split_runs
 
 FIXTURES = Path(__file__).parent / "fixtures" / "otlp"
 
@@ -166,3 +167,36 @@ def test_file_names_and_trace_ids_cannot_inject_control_sequences(tmp_path: Path
     warnings: list[str] = []
     (run,) = read_runs(tmp_path, warnings=warnings)
     assert run.run_id == "t??evil"
+
+
+def test_gzip_files_are_read_and_truncated_ones_refused(tmp_path: Path) -> None:
+    lines = "".join(
+        json.dumps(synth.request(synth.run_spans(t, ["a"]))) + "\n" for t in ("t-x", "t-y")
+    )
+    (tmp_path / "t.jsonl.gz").write_bytes(gzip.compress(lines.encode()))
+
+    assert [r.run_id for r in read_runs(tmp_path)] == ["t-x", "t-y"]
+
+    (tmp_path / "t.jsonl.gz").write_bytes(gzip.compress(lines.encode())[:-20])
+    with pytest.raises(TraceReadError, match="not a valid gzip file"):
+        read_runs(tmp_path)
+
+
+def test_split_by_span_or_resource_attribute(tmp_path: Path) -> None:
+    by_span = synth.run_spans("t-span", ["a"])
+    by_span[0]["attributes"].append({"key": "run.kind", "value": {"stringValue": "eval"}})
+    tagged = synth.request(synth.run_spans("t-res", ["b"]))
+    tagged["resourceSpans"][0]["resource"]["attributes"].append(
+        {"key": "run.kind", "value": {"stringValue": "eval"}}
+    )
+    other = synth.run_spans("t-prod", ["c"])
+    other[0]["attributes"].append({"key": "run.kind", "value": {"stringValue": "prod"}})
+    trace_file = tmp_path / "t.jsonl"
+    trace_file.write_text(
+        "\n".join(json.dumps(r) for r in (synth.request(by_span), tagged, synth.request(other)))
+    )
+
+    prod, evals = split_runs(trace_file, ("run.kind", "eval"))
+
+    assert [r.run_id for r in prod] == ["t-prod"]
+    assert [r.run_id for r in evals] == ["t-res", "t-span"]

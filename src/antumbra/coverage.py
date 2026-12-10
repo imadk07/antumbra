@@ -151,7 +151,7 @@ def compute_coverage(
         warnings.append(_no_tools_warning("production"))
     if not evals:
         warnings.append(
-            "No eval runs found, so nothing counts as covered. Check the eval traces path."
+            "No eval runs found, so nothing counts as covered. Check --evals or --eval-filter."
         )
     elif not any(eval_paths):
         warnings.append(_no_tools_warning("eval"))
