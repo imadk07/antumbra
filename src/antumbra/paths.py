@@ -8,6 +8,7 @@ from antumbra.model import Run
 AbstractPath = tuple[str, ...]
 
 NO_TOOLS = "(no tools)"
+ERROR_MARK = " (error)"
 
 
 @dataclass(frozen=True)
@@ -32,12 +33,32 @@ class ToolNames:
         return next((new for glob, new in self.rename if fnmatchcase(name, glob)), name)
 
 
-def build_path(run: Run, names: ToolNames | None = None) -> AbstractPath:
-    """Names of the run's tool and retriever steps, in order. Repeats (retries) are kept."""
-    steps = (s.name for s in run.steps if s.kind in ("tool", "retriever"))
-    if names is None:
-        return tuple(steps)
-    return tuple(n for n in map(names.apply, steps) if n is not None)
+def build_path(
+    run: Run,
+    names: ToolNames | None = None,
+    *,
+    outcomes: bool = False,
+    collapse_repeats: bool = False,
+) -> AbstractPath:
+    """Names of the run's tool and retriever steps, in order. Repeats (retries) are kept.
+
+    ``outcomes`` marks failed steps, e.g. ``search (error)``, so a retry after a
+    failure is told apart from two calls that both worked. ``collapse_repeats``
+    merges consecutive identical steps into one, after outcomes are marked, so
+    ``a > a`` becomes ``a`` but ``a (error) > a`` stays.
+    """
+    path: list[str] = []
+    for step in run.steps:
+        if step.kind not in ("tool", "retriever"):
+            continue
+        name = step.name if names is None else names.apply(step.name)
+        if name is None:
+            continue
+        if outcomes and step.status == "error":
+            name += ERROR_MARK
+        if not (collapse_repeats and path and path[-1] == name):
+            path.append(name)
+    return tuple(path)
 
 
 def format_path(path: AbstractPath) -> str:

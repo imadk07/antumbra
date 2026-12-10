@@ -45,7 +45,7 @@ def run_check(
         if baseline.method != result.method:
             raise ValueError(
                 f"--baseline was made with {baseline.method}, this run uses {result.method}; "
-                "use the same --ngram"
+                "use the same --ngram, --outcomes and --collapse-repeats"
             )
         if baseline.tool_rules != result.tool_rules:
             raise ValueError(

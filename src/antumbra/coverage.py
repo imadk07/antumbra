@@ -126,11 +126,16 @@ def compute_coverage(
     ngram_n: int = 2,
     top: int = 10,
     tool_names: ToolNames | None = None,
+    outcomes: bool = False,
+    collapse_repeats: bool = False,
 ) -> CoverageResult:
     if not prod:
         raise ValueError("no production runs")
 
-    eval_paths = [build_path(r, tool_names) for r in evals]
+    def path_of(run: Run) -> AbstractPath:
+        return build_path(run, tool_names, outcomes=outcomes, collapse_repeats=collapse_repeats)
+
+    eval_paths = [path_of(r) for r in evals]
     eval_families: dict[FamilyKey, _Family] = {}
     for run, path in zip(evals, eval_paths, strict=True):
         eval_families.setdefault(ngram_key(path, ngram_n), _Family()).add(run, path)
@@ -141,7 +146,7 @@ def compute_coverage(
     prod_has_tools = False
     prod_has_tool_spans = False
     for run in prod:
-        path = build_path(run, tool_names)
+        path = path_of(run)
         prod_has_tools = prod_has_tools or bool(path)
         prod_has_tool_spans = prod_has_tool_spans or bool(build_path(run))
         key = ngram_key(path, ngram_n)
@@ -191,7 +196,7 @@ def compute_coverage(
         ci_low=ci_low,
         ci_high=ci_high,
         ngram_n=ngram_n,
-        method=method_name(ngram_n),
+        method=method_name(ngram_n, outcomes=outcomes, collapse_repeats=collapse_repeats),
         tool_rules=tool_names.rules() if tool_names is not None else [],
         gaps=gaps[:top],
         uncovered_family_ids=sorted(g.family_id for g in gaps),

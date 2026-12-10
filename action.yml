@@ -32,6 +32,12 @@ inputs:
   ngram:
     description: Path detail level (tool-name n-gram size).
     default: "2"
+  outcomes:
+    description: Set to "true" to mark failed steps in paths, so a retry after a failure is its own family.
+    default: "false"
+  collapse-repeats:
+    description: Set to "true" to merge consecutive identical steps in paths.
+    default: "false"
   top:
     description: Number of gaps to list.
     default: "10"
@@ -74,6 +80,8 @@ runs:
         IN_MAX_DROP: ${{ inputs.max-drop }}
         IN_MAX_NEW_GAP: ${{ inputs.max-new-gap }}
         IN_NGRAM: ${{ inputs.ngram }}
+        IN_OUTCOMES: ${{ inputs.outcomes }}
+        IN_COLLAPSE_REPEATS: ${{ inputs.collapse-repeats }}
         IN_TOP: ${{ inputs.top }}
         IN_TRACE_URL: ${{ inputs.trace-url }}
       run: |
@@ -99,6 +107,8 @@ runs:
         [ -z "$IN_TRACES" ] || args+=(--traces "$IN_TRACES")
         [ -z "$IN_EVAL_FILTER" ] || args+=(--eval-filter "$IN_EVAL_FILTER")
         [ -z "$IN_TRACE_URL" ] || args+=(--trace-url "$IN_TRACE_URL")
+        [ "$IN_OUTCOMES" != "true" ] || args+=(--outcomes)
+        [ "$IN_COLLAPSE_REPEATS" != "true" ] || args+=(--collapse-repeats)
         report="$RUNNER_TEMP/antumbra-report.md"
         status=0
         antumbra "${args[@]}" >"$report" || status=$?

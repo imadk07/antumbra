@@ -50,6 +50,8 @@ The examples are trace ids: open them in your tracing tool to see what happened,
 Point `--prod` and `--evals` at your own OTLP/JSON exports (see [Getting traces in](#getting-traces-in)). Useful flags:
 
 - `--ngram N`: path detail level. `1` groups runs by which tools ran. `2` (the default) also distinguishes order and retries.
+- `--outcomes`: mark failed steps, so `search (error) > search` (a retry after a failure) is a different family from `search > search` (two calls that both worked).
+- `--collapse-repeats`: merge consecutive identical steps, so `search > search` counts as `search`. With `--outcomes`, a retry after a failure stays visible. Path detail can move the coverage number a lot: try the report with and without these before choosing a gate.
 - `--format text|json|markdown`: `json` for scripts, `markdown` for pull request comments and CI summaries.
 - `--save FILE`: also write the JSON result, for example as a baseline for `check`.
 - `--top`: how many gaps to list.
@@ -69,7 +71,7 @@ Exit codes:
 ## Commands
 
 - `antumbra analyze`: the coverage report.
-- `antumbra check`: the same, then exit `1` if coverage is below `--min-coverage`, fell more than `--max-drop` (default 0.02) from a `--baseline` result, or, with `--max-new-gap SHARE`, if a family that was not uncovered in the baseline now is and holds more than that share of traffic. Coverage is compared as a point estimate; the confidence interval is in the report. A baseline must use the same `--ngram`, `--ignore-tool` and `--rename-tool` settings, so families can be matched.
+- `antumbra check`: the same, then exit `1` if coverage is below `--min-coverage`, fell more than `--max-drop` (default 0.02) from a `--baseline` result, or, with `--max-new-gap SHARE`, if a family that was not uncovered in the baseline now is and holds more than that share of traffic. Coverage is compared as a point estimate; the confidence interval is in the report. A baseline must use the same `--ngram`, `--outcomes`, `--collapse-repeats`, `--ignore-tool` and `--rename-tool` settings, so families can be matched.
 - `antumbra suggest`: the eval cases to write next, as a Markdown checklist (or `--format json`): one per uncovered family, with its tool sequence, traffic share and example runs.
 
 ## Using it in CI
@@ -85,7 +87,7 @@ With the GitHub Action, the report goes to the job summary and the job fails whe
     min-coverage: "0.6"
 ```
 
-Inputs: `prod`, `evals`, `traces`, `eval-filter`, `min-coverage`, `baseline`, `max-drop`, `max-new-gap`, `ngram`, `top`, `trace-url`. Outputs: `coverage`, `passed`, and `result-file`, a JSON result you can keep (for example as an artifact) and pass as `baseline` next time. Without `min-coverage` or `baseline` it only reports. The action installs antumbra's locked, hash-checked dependencies into its own virtual environment and leaves your job's Python unchanged.
+Inputs: `prod`, `evals`, `traces`, `eval-filter`, `min-coverage`, `baseline`, `max-drop`, `max-new-gap`, `ngram`, `outcomes`, `collapse-repeats`, `top`, `trace-url`. Outputs: `coverage`, `passed`, and `result-file`, a JSON result you can keep (for example as an artifact) and pass as `baseline` next time. Without `min-coverage` or `baseline` it only reports. The action installs antumbra's locked, hash-checked dependencies into its own virtual environment and leaves your job's Python unchanged.
 
 Anywhere else, run the CLI directly:
 

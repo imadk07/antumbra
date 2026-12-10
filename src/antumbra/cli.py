@@ -71,6 +71,17 @@ EvalFilter = Annotated[
     ),
 ]
 Ngram = Annotated[int, typer.Option(min=1, help="Path detail level: tool-name n-gram size.")]
+Outcomes = Annotated[
+    bool,
+    typer.Option(
+        help="Mark failed steps in paths, e.g. 'search (error) > search', so a retry after "
+        "a failure is its own family."
+    ),
+]
+CollapseRepeats = Annotated[
+    bool,
+    typer.Option(help="Merge consecutive identical steps, so 'search > search' is 'search'."),
+]
 Top = Annotated[int, typer.Option(min=1, help="Number of gaps to list.")]
 FormatOpt = Annotated[Format, typer.Option("--format", help="Output format.")]
 Save = Annotated[
@@ -185,11 +196,21 @@ def _analyze(
     max_file_size: int,
     trace_url: str | None,
     tool_names: ToolNames,
+    outcomes: bool,
+    collapse_repeats: bool,
 ) -> CoverageResult:
     warnings: list[str] = []
     template = check_template(trace_url) if trace_url is not None else None
     prod_runs, eval_runs = inputs.read(max_file_size * MIB, warnings)
-    result = compute_coverage(prod_runs, eval_runs, ngram_n=ngram, top=top, tool_names=tool_names)
+    result = compute_coverage(
+        prod_runs,
+        eval_runs,
+        ngram_n=ngram,
+        top=top,
+        tool_names=tool_names,
+        outcomes=outcomes,
+        collapse_repeats=collapse_repeats,
+    )
     if template is not None:
         result = with_trace_urls(result, template)
     return result.model_copy(update={"warnings": warnings + result.warnings})
@@ -225,6 +246,8 @@ def analyze(
     traces: Traces = None,
     eval_filter: EvalFilter = None,
     ngram: Ngram = 2,
+    outcomes: Outcomes = False,
+    collapse_repeats: CollapseRepeats = False,
     top: Top = 10,
     output_format: FormatOpt = Format.text,
     save: Save = None,
@@ -243,6 +266,8 @@ def analyze(
             max_file_size=max_file_size,
             trace_url=trace_url,
             tool_names=_tool_names(ignore_tool, rename_tool),
+            outcomes=outcomes,
+            collapse_repeats=collapse_repeats,
         )
     )
     _save(result, save)
@@ -283,6 +308,8 @@ def check(
         ),
     ] = None,
     ngram: Ngram = 2,
+    outcomes: Outcomes = False,
+    collapse_repeats: CollapseRepeats = False,
     top: Top = 10,
     output_format: FormatOpt = Format.text,
     save: Save = None,
@@ -303,6 +330,8 @@ def check(
             max_file_size=max_file_size,
             trace_url=trace_url,
             tool_names=_tool_names(ignore_tool, rename_tool),
+            outcomes=outcomes,
+            collapse_repeats=collapse_repeats,
         )
     )
     outcome = _guard(
@@ -340,6 +369,8 @@ def suggest(
     traces: Traces = None,
     eval_filter: EvalFilter = None,
     ngram: Ngram = 2,
+    outcomes: Outcomes = False,
+    collapse_repeats: CollapseRepeats = False,
     top: Top = 10,
     output_format: Annotated[
         Format, typer.Option("--format", help="markdown (also for text) or json.")
@@ -359,6 +390,8 @@ def suggest(
             max_file_size=max_file_size,
             trace_url=trace_url,
             tool_names=_tool_names(ignore_tool, rename_tool),
+            outcomes=outcomes,
+            collapse_repeats=collapse_repeats,
         )
     )
     _warn(result)
