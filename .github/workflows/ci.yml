@@ -44,3 +44,38 @@ jobs:
         run: uv build
       - name: Dogfood on fixture traces
         run: uv run antumbra analyze --prod tests/fixtures/demo/prod --evals tests/fixtures/demo/evals
+
+  action:
+    name: action (dogfood)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - id: pass
+        uses: ./
+        with:
+          prod: tests/fixtures/demo/prod
+          evals: tests/fixtures/demo/evals
+          min-coverage: "0.6"
+      - id: fail
+        uses: ./
+        continue-on-error: true
+        with:
+          prod: tests/fixtures/demo/prod
+          evals: tests/fixtures/demo/evals
+          baseline: ${{ steps.pass.outputs.result-file }}
+          max-drop: "0"
+          min-coverage: "0.9"
+      - name: Check the action's outputs
+        env:
+          PASS_PASSED: ${{ steps.pass.outputs.passed }}
+          PASS_COVERAGE: ${{ steps.pass.outputs.coverage }}
+          FAIL_PASSED: ${{ steps.fail.outputs.passed }}
+          FAIL_OUTCOME: ${{ steps.fail.outcome }}
+        run: |
+          test "$PASS_PASSED" = true
+          test "$PASS_COVERAGE" = 0.64
+          test "$FAIL_PASSED" = false
+          test "$FAIL_OUTCOME" = failure
