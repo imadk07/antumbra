@@ -1,6 +1,6 @@
 # Antumbra: design spec
 
-Status: design spec. The tool is pre-alpha. The first validation study (see section 9 and [validation.md](validation.md)) found no evidence that low coverage predicts failures.
+Status: design spec. The tool is pre-alpha. The first validation study (see section 9 and [validation.md](validation.md)) found no evidence that low coverage predicts failures; the second ([validation-2.md](validation-2.md)) found that paths uncovered before a model swap held most failures after it, largely from one failure mode.
 
 ## 1. One-line pitch
 

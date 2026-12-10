@@ -25,7 +25,7 @@ Eval suites are written by hand, so they test what someone imagined. Production 
 Antumbra reads the OpenTelemetry traces you already have, reduces every run to its sequence of tool calls, and tells you **what share of production traffic follows paths your evals never take**, with a confidence interval and the biggest gaps listed. It runs locally or as a GitHub Action, keeps no prompt or user text, and can fail a build when coverage drops.
 
 > [!NOTE]
-> **Pre-alpha.** Antumbra does not judge your agent; it audits your tests. *Uncovered means unchecked, not broken.* A [first validation study](https://github.com/imadk07/antumbra/blob/main/docs/validation.md) found no evidence that low coverage predicts where failures appear, so read coverage as how much of production your evals run, not as a failure forecast.
+> **Pre-alpha.** Antumbra does not judge your agent; it audits your tests. *Uncovered means unchecked, not broken.* The evidence so far is mixed: in a [first validation study](https://github.com/imadk07/antumbra/blob/main/docs/validation.md) low coverage did not predict where failures appeared; in a [second](https://github.com/imadk07/antumbra/blob/main/docs/validation-2.md), paths no eval covered held most failures after a model swap, largely from one failure mode. Read coverage as how much of production your evals run, not as a failure forecast.
 
 ## Features
 
@@ -118,7 +118,7 @@ print(render_summary(result))
 
 - **[Usage reference](https://github.com/imadk07/antumbra/blob/main/docs/usage.md)**: every command and option, exit codes, the Action, the Python API, and how to export traces.
 - **[Design spec](https://github.com/imadk07/antumbra/blob/main/docs/spec.md)**: the problem, prior art, the approaches considered, and the validation plan.
-- **[Validation study](https://github.com/imadk07/antumbra/blob/main/docs/validation.md)**: does low coverage predict failures? The first results, reported as they came out.
+- **Validation studies**: does low coverage predict failures? [Study 1](https://github.com/imadk07/antumbra/blob/main/docs/validation.md) and [study 2](https://github.com/imadk07/antumbra/blob/main/docs/validation-2.md), reported as they came out.
 - **[Changelog](https://github.com/imadk07/antumbra/blob/main/CHANGELOG.md)**
 
 ## Privacy
@@ -129,11 +129,11 @@ Standard instrumentation uses fixed names such as `lookup_order`. If your own in
 
 ## Status and limitations
 
-Antumbra is pre-alpha. In the [first validation study](https://github.com/imadk07/antumbra/blob/main/docs/validation.md), low coverage did not predict failures. Known limits today:
+Antumbra is pre-alpha. The [two validation studies](https://github.com/imadk07/antumbra/blob/main/docs/validation.md) disagree on whether low coverage predicts failures ([study 2](https://github.com/imadk07/antumbra/blob/main/docs/validation-2.md)). Known limits today:
 
 - Tool calls are recognised in the OpenInference, OpenTelemetry GenAI and Traceloop/OpenLLMetry conventions only.
 - A run is one trace, or one session with `--group-by session`. Parallel tool calls are ordered by start time, and sub-agent calls are flattened.
-- Coverage is necessary, not sufficient: an eval that takes the right path but checks nothing, or never tries the input that breaks it, still counts as covering it. In the validation study, the most common failure sat in a covered family.
+- Coverage is necessary, not sufficient: an eval that takes the right path but checks nothing, or never tries the input that breaks it, still counts as covering it. In the first validation study, the most common failure sat in a covered family. In the second, a failing eval run made a path that always failed in production count as covered: Antumbra does not yet read eval outcomes.
 
 The roadmap is in the [design spec](https://github.com/imadk07/antumbra/blob/main/docs/spec.md).
 

@@ -2,6 +2,8 @@
 
 Status: first study, December 2026. One small test agent and 300 production-like runs. **Result: no evidence that failures concentrate in uncovered path families.** In one of the two agent versions they concentrated in a *covered* family.
 
+A second study, on a different agent and a model swap, is in [validation-2.md](validation-2.md).
+
 This page reports the result as it came out, as the [design spec](spec.md#9-validation-plan-the-part-that-makes-it-more-than-a-script) promised.
 
 ## The question
