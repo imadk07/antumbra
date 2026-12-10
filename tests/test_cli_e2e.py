@@ -126,3 +126,26 @@ def test_reads_evals_from_stdin() -> None:
 
     assert result.exit_code == 0, result.output
     assert result.output.splitlines()[0] == "Production runs: 200    Eval runs: 10"
+
+
+def test_suggest_lists_gaps_as_tool_sequences_without_trace_text() -> None:
+    result = runner.invoke(
+        app,
+        [
+            "suggest",
+            "--prod",
+            str(DEMO / "prod"),
+            "--evals",
+            str(DEMO / "evals"),
+            "--format",
+            "json",
+            "--top",
+            "1",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    (case,) = json.loads(result.output)
+    assert case["tools"] == ["lookup_order", "lookup_order", "ask_user"]
+    assert case["prod_runs"] == 27
+    assert "SECRET_USER_TEXT" not in result.output
