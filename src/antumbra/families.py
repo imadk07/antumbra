@@ -28,5 +28,9 @@ def ngram_key(path: AbstractPath, n: int = 2) -> FamilyKey:
     return tuple(sorted(Counter(grams).items()))
 
 
-def method_name(n: int) -> str:
-    return f"tool-ngram-bag(n={n})"
+def method_name(n: int, *, outcomes: bool = False, collapse_repeats: bool = False) -> str:
+    """The method as text. Results with different methods have incomparable families."""
+    options = "".join(
+        [", outcomes" if outcomes else "", ", collapse-repeats" if collapse_repeats else ""]
+    )
+    return f"tool-ngram-bag(n={n}{options})"

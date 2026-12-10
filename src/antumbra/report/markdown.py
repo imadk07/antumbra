@@ -26,6 +26,7 @@ def render_markdown(result: CoverageResult) -> str:
         f"**{result.coverage:.0%}** of production runs fall in path families the evals cover "
         f"({result.ci_level:.0%} CI {result.ci_low:.0%} to {result.ci_high:.0%}).",
         "",
+        *_tail_lines(result),
         "| Production runs | Eval runs | Path families | Covered families |",
         "| ---: | ---: | ---: | ---: |",
         f"| {result.prod_runs:,} | {result.eval_runs:,} | {result.families:,} "
@@ -55,6 +56,22 @@ def render_markdown(result: CoverageResult) -> str:
         "Uncovered means unchecked, not broken.</sub>"
     )
     return "\n".join(lines)
+
+
+def _tail_lines(result: CoverageResult) -> list[str]:
+    lines: list[str] = []
+    if (c := result.common) is not None:
+        lines.append(
+            f"- Common paths ({c.runs:,} runs in {c.families:,} families with 2+ runs and "
+            f"{c.min_share:.0%}+ of traffic): **{c.coverage:.0%}** covered "
+            f"({result.ci_level:.0%} CI {c.ci_low:.0%} to {c.ci_high:.0%})."
+        )
+    if result.unseen_estimate is not None:
+        lines.append(
+            f"- Not yet seen: an estimated {result.unseen_estimate:.0%} of production runs "
+            "follow paths this sample has not shown (Good-Turing)."
+        )
+    return [*lines, ""] if lines else []
 
 
 def render_check_markdown(outcome: CheckOutcome) -> str:

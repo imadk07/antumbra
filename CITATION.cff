@@ -1,0 +1,16 @@
+cff-version: 1.2.0
+message: "If you use Antumbra in research, please cite it as below."
+title: "Antumbra: trajectory coverage for AI agent eval suites"
+abstract: "An open source tool that measures what share of an AI agent's production behaviour, as seen in OpenTelemetry traces, its eval suite exercises."
+type: software
+authors:
+  - alias: imadk07
+version: 0.1.0
+license: Apache-2.0
+repository-code: "https://github.com/imadk07/antumbra"
+keywords:
+  - llm
+  - agents
+  - evaluation
+  - opentelemetry
+  - coverage

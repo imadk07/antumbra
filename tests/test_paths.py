@@ -35,3 +35,17 @@ def test_tool_names_ignore_and_rename_by_glob_first_rule_wins() -> None:
     )
 
     assert build_path(run, names) == ("search", "search", "ask_user")
+
+
+def test_outcomes_mark_failures_and_collapse_merges_only_identical_neighbours() -> None:
+    run = make_run("r1", ["search", "search", "search", "ask_user"])
+    first = run.steps[2].model_copy(update={"status": "error"})  # steps: agent, llm, tools...
+    run = run.model_copy(update={"steps": (*run.steps[:2], first, *run.steps[3:])})
+
+    assert build_path(run, outcomes=True) == ("search (error)", "search", "search", "ask_user")
+    assert build_path(run, collapse_repeats=True) == ("search", "ask_user")
+    assert build_path(run, outcomes=True, collapse_repeats=True) == (
+        "search (error)",
+        "search",
+        "ask_user",
+    )
