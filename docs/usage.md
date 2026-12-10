@@ -123,7 +123,7 @@ If no tool spans are recognised, or no eval runs are found, a warning goes to st
 The action runs `check` (or `analyze` when no gate is set), writes the Markdown report to the job summary, and fails the job when the check fails.
 
 ```yaml
-- uses: imadk07/antumbra@main # pin to a release commit SHA once v0.1.0 is out
+- uses: imadk07/antumbra@v0.1.0 # or pin the release's commit SHA
   id: coverage
   with:
     prod: traces/prod

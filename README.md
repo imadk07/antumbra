@@ -15,6 +15,7 @@
 <p align="center">
   <a href="https://github.com/imadk07/antumbra/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/imadk07/antumbra/actions/workflows/ci.yml/badge.svg"></a>
   <a href="https://github.com/imadk07/antumbra/blob/main/LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue.svg"></a>
+  <a href="https://pypi.org/project/antumbra/"><img alt="PyPI" src="https://img.shields.io/pypi/v/antumbra.svg"></a>
   <img alt="Python 3.11 to 3.13" src="https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue.svg">
   <img alt="Status: pre-alpha" src="https://img.shields.io/badge/status-pre--alpha-orange.svg">
 </p>
@@ -44,17 +45,17 @@ Antumbra reads the OpenTelemetry traces you already have, reduces every run to i
 
 ## Quickstart
 
-Antumbra is not on PyPI yet. Until `v0.1.0`, install it from a clone with [uv](https://docs.astral.sh/uv/):
+Install from PyPI (Python 3.11 or later):
 
 ```bash
-git clone https://github.com/imadk07/antumbra && cd antumbra
-uv tool install .
+pip install antumbra        # or: uv tool install antumbra
 antumbra analyze --prod traces/prod/ --evals traces/evals/
 ```
 
-No traces handy? Generate a demo set for a synthetic support agent whose evals leave out three behaviours:
+No traces handy? Clone the repository and generate a demo set for a synthetic support agent whose evals leave out three behaviours:
 
 ```bash
+git clone https://github.com/imadk07/antumbra && cd antumbra
 uv sync
 uv run python scripts/make_demo_traces.py --out examples/demo
 uv run antumbra analyze --prod examples/demo/prod --evals examples/demo/evals
@@ -103,7 +104,7 @@ It suits **workflow agents with a small, fixed tool set**, such as support, help
 ## Use it in CI
 
 ```yaml
-- uses: imadk07/antumbra@main # pin to a release commit SHA once v0.1.0 is out
+- uses: imadk07/antumbra@v0.1.0 # or pin the release's commit SHA
   with:
     prod: traces/prod
     evals: traces/evals
