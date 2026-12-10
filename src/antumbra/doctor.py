@@ -11,13 +11,20 @@ from collections.abc import Sequence
 
 from pydantic import BaseModel
 
-from antumbra.coverage import SUPPORTED_CONVENTIONS, SettingsRange, compute_coverage
+from antumbra.coverage import (
+    DEFAULT_MIN_SHARE,
+    SUPPORTED_CONVENTIONS,
+    SettingsRange,
+    compute_coverage,
+)
+from antumbra.families import edit_distance
 from antumbra.model import Run, Step
-from antumbra.paths import ToolNames, build_path
+from antumbra.paths import AbstractPath, ToolNames, build_path
 
 RETRY_SHARE = 0.10  # runs retrying a failed tool, above which --outcomes is recommended
 REPEAT_SHARE = 0.20  # runs repeating a working tool, above which --collapse-repeats is
 ONE_OFF_SHARE = 0.30  # runs on one-off paths, above which --max-edits 1 is
+NEAR_SHARE = 0.05  # runs on rare paths one step from a common one, above which --max-edits 1 is
 OPEN_ENDED_SHARE = 0.50  # one-off runs even with --max-edits 1: paths do not repeat
 _VERSION_SUFFIX = re.compile(r"(?i)[_\-.]?v?\d+$")
 
@@ -41,6 +48,7 @@ class Diagnosis(BaseModel):
     runs_repeating_a_tool: int
     families: int
     one_off_runs: int
+    near_common_runs: int = 0
     coverage: float
     settings_range: SettingsRange | None
     recommendations: list[Recommendation]
@@ -64,6 +72,23 @@ def _repeats(run: Run, names: ToolNames) -> tuple[bool, bool]:
             retry = retry or step.status == "error"
             repeat = repeat or step.status == "ok"
     return retry, repeat
+
+
+def _near_common(paths: Sequence[AbstractPath]) -> int:
+    """Runs on a rare path one inserted or dropped step from a common path.
+
+    Common means 2+ runs and DEFAULT_MIN_SHARE of traffic, as in the report. Such
+    runs are usually a common behaviour with one extra or missing call, which
+    exact families count as separate, uncovered behaviour.
+    """
+    counts = Counter(paths)
+    floor = max(2, DEFAULT_MIN_SHARE * len(paths))
+    common = [p for p, k in counts.items() if k >= floor]
+    return sum(
+        k
+        for p, k in counts.items()
+        if k < floor and any(abs(len(p) - len(c)) == 1 and edit_distance(p, c) == 1 for c in common)
+    )
 
 
 def _rename_rule(name: str, base: str) -> str:
@@ -99,6 +124,7 @@ def diagnose(
     repeating = sum(repeat for _, repeat in flags)
     result = compute_coverage(prod, evals, tool_names=names)
     one_offs = round((result.unseen_estimate or 0.0) * n)
+    near = _near_common(paths)
 
     recs: list[Recommendation] = []
     if not tools:
@@ -126,7 +152,16 @@ def diagnose(
                 f"paging through results. --collapse-repeats{pair} counts that as one step.",
             )
         )
-    if one_offs >= ONE_OFF_SHARE * n and one_offs:
+    if near >= NEAR_SHARE * n and near:
+        recs.append(
+            Recommendation(
+                option="--max-edits 1",
+                reason=f"{near / n:.0%} of runs are on a rare path one extra or missing step from "
+                "a common path. Without --max-edits 1 each counts as separate, usually uncovered "
+                "behaviour.",
+            )
+        )
+    elif one_offs >= ONE_OFF_SHARE * n and one_offs:
         recs.append(
             Recommendation(
                 option="--max-edits 1",
@@ -191,6 +226,7 @@ def diagnose(
         runs_repeating_a_tool=repeating,
         families=result.families,
         one_off_runs=one_offs,
+        near_common_runs=near,
         coverage=result.coverage,
         settings_range=result.settings_range,
         recommendations=recs,
@@ -230,6 +266,7 @@ def render_diagnosis(d: Diagnosis) -> str:
         f"Runs retrying a tool that just failed: {share(d.runs_retrying_after_error)}",
         f"Runs repeating a tool that worked: {share(d.runs_repeating_a_tool)}",
         f"Path families: {d.families:,}; runs on a one-off path: {share(d.one_off_runs)}",
+        f"Runs on a rare path one step from a common path: {share(d.near_common_runs)}",
         f"Coverage with the default settings: {d.coverage:.0%}",
     ]
     if (r := d.settings_range) is not None:

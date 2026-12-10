@@ -96,7 +96,7 @@ It suits **workflow agents with a small, fixed tool set**, such as support, help
 
 1. **Read.** Spans are grouped into runs by trace id. Only structure is kept: span ids, kinds, names, times and status.
 2. **Path.** Each run becomes its ordered tool calls, e.g. `lookup_order > lookup_order > ask_user`. With `--outcomes`, failed steps are marked: `lookup_order (error) > lookup_order`.
-3. **Family.** Paths with the same bag of tool-name n-grams form one family, with a stable `family_id`. With `--max-edits N`, families whose paths differ by at most `N` steps are merged.
+3. **Family.** Paths with the same bag of tool-name n-grams form one family, with a stable `family_id`. With `--max-edits N`, families whose paths differ by at most `N` steps are merged. A family is a group of near-identical tool paths, an inventory entry, not a claim about what the agent meant to do. On [planted data](https://github.com/imadk07/antumbra/blob/main/docs/benchmark.md), the default settings recovered only about half the planted families once 20% of runs had one extra, missing or swapped step; `--max-edits 1` recovered all of them, and `antumbra doctor` now recommends it when traces look like that.
 4. **Coverage.** The share of production runs whose family has at least one eval run. A family that production uses and no eval reaches is a gap.
 
 ## Use it in CI
@@ -127,6 +127,7 @@ print(render_summary(result))
 - **[Usage reference](https://github.com/imadk07/antumbra/blob/main/docs/usage.md)**: every command and option, exit codes, the Action, the Python API, and how to export traces.
 - **[Design spec](https://github.com/imadk07/antumbra/blob/main/docs/spec.md)**: the problem, prior art, the approaches considered, and the validation plan.
 - **Validation studies**: does low coverage predict failures? [Study 1](https://github.com/imadk07/antumbra/blob/main/docs/validation.md) and [study 2](https://github.com/imadk07/antumbra/blob/main/docs/validation-2.md), reported as they came out.
+- **[Planted-gap benchmark](https://github.com/imadk07/antumbra/blob/main/docs/benchmark.md)**: does grouping recover known families, and how far do settings move the number? Judged against kill criteria set beforehand.
 - **[Changelog](https://github.com/imadk07/antumbra/blob/main/CHANGELOG.md)**
 
 ## Privacy

@@ -43,3 +43,14 @@ def test_warns_when_paths_do_not_repeat() -> None:
     d = diagnose(prod, [make_run("e0", ["read", "edit"])])
 
     assert any("open-ended agent" in note for note in d.notes)
+
+
+def test_recommends_merging_rare_paths_one_step_from_a_common_path() -> None:
+    # 90 runs on one path; 10 rare variants with one extra call each, which exact families
+    # would count as ten separate uncovered behaviours.
+    prod = [make_run(f"c{i}", ["lookup", "refund", "notify"]) for i in range(90)] + [
+        make_run(f"v{i}", ["lookup", f"extra_{i}", "refund", "notify"]) for i in range(10)
+    ]
+    d = diagnose(prod, [make_run("e0", ["lookup", "refund", "notify"])])
+    assert d.near_common_runs == 10
+    assert "--max-edits 1" in [rec.option for rec in d.recommendations]
