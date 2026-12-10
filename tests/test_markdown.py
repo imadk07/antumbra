@@ -22,5 +22,5 @@ def test_trace_names_cannot_add_links_images_html_or_cells() -> None:
 
     for raw in ("![", "](", "[click]", "<b>", "`x`", "r|1"):
         assert raw not in row
-    # 6 data columns means 7 unescaped pipes; the forged ones are escaped
-    assert row.replace("\\|", "").count("|") == 7
+    # 7 data columns means 8 unescaped pipes; the forged ones are escaped
+    assert row.replace("\\|", "").count("|") == 8

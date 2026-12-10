@@ -1,7 +1,6 @@
 """Command line interface."""
 
 import json
-import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
@@ -40,7 +39,6 @@ CHECK_FAILED = 1
 INPUT_ERROR = 2
 INTERNAL_ERROR = 3
 MIB = 1024 * 1024
-ALL_GAPS = sys.maxsize
 
 T = TypeVar("T")
 
@@ -236,6 +234,7 @@ def _analyze(
     collapse_repeats: bool,
     min_share: float = DEFAULT_MIN_SHARE,
     max_edits: int = 0,
+    list_all_gaps: bool = False,
 ) -> CoverageResult:
     warnings: list[str] = []
     template = check_template(trace_url) if trace_url is not None else None
@@ -255,6 +254,7 @@ def _analyze(
         collapse_repeats=collapse_repeats,
         min_share=min_share,
         max_edits=max_edits,
+        list_all_gaps=list_all_gaps,
     )
     if template is not None:
         result = with_trace_urls(result, template)
@@ -391,7 +391,8 @@ def check(
         lambda: _analyze(
             inputs,
             ngram=ngram,
-            top=ALL_GAPS,
+            top=top,
+            list_all_gaps=True,
             max_file_size=max_file_size,
             trace_url=trace_url,
             tool_names=_tool_names(ignore_tool, rename_tool),

@@ -15,6 +15,7 @@ not 100% to 100%.
 import hashlib
 import json
 import math
+import random
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -26,6 +27,8 @@ from antumbra.model import Run
 from antumbra.paths import AbstractPath, ToolNames, build_path, format_path
 
 MAX_EXAMPLES = 3
+STABILITY_RESAMPLES = 200
+STABLE = 0.8  # a gap in the top list in at least this share of resamples is stable
 SETTINGS_RANGE_WARN = 0.15  # warn when other path settings move coverage more than this
 DEFAULT_MIN_SHARE = 0.01
 SCHEMA_VERSION = 1
@@ -48,6 +51,7 @@ class Gap(BaseModel):
     share: float
     runs_with_errors: int = 0
     failing_tools: list[str] = []
+    stability: float | None = None
     example_run_ids: list[str]
     example_urls: list[str] = []
 
@@ -359,6 +363,34 @@ def _settings_range(
     return SettingsRange(low=min(shares), high=max(shares), variants=variants)
 
 
+def _poisson(rng: random.Random, lam: float) -> int:
+    """A Poisson draw: exact for small means, normal approximation above 30."""
+    if lam > 30:
+        return max(0, round(rng.gauss(lam, math.sqrt(lam))))
+    limit, k, p = math.exp(-lam), 0, rng.random()
+    while p > limit:
+        k += 1
+        p *= rng.random()
+    return k
+
+
+def _gap_stability(counts: list[int], top: int) -> list[float]:
+    """For gaps in ranked order, the share of resamples in which each stays in the top ``top``.
+
+    A Poisson bootstrap: each family's run count is redrawn as Poisson(count),
+    which approximates resampling the production runs with replacement. Ties keep
+    the original order, and a family drawn with no runs is no gap at all. The
+    seed is fixed, so the same input always gives the same answer.
+    """
+    rng = random.Random(0)
+    kept = [0] * len(counts)
+    for _ in range(STABILITY_RESAMPLES):
+        drawn = [(-_poisson(rng, c), i) for i, c in enumerate(counts)]
+        for neg_count, i in sorted(drawn)[:top]:
+            kept[i] += neg_count < 0
+    return [k / STABILITY_RESAMPLES for k in kept]
+
+
 def compute_coverage(
     prod: Sequence[Run],
     evals: Sequence[Run],
@@ -371,6 +403,7 @@ def compute_coverage(
     min_share: float = DEFAULT_MIN_SHARE,
     max_edits: int = 0,
     settings_range: bool = True,
+    list_all_gaps: bool = False,
 ) -> CoverageResult:
     """Coverage of ``prod`` by ``evals``.
 
@@ -382,6 +415,9 @@ def compute_coverage(
     ``max_edits`` merges families whose paths differ by at most that many steps.
     ``settings_range`` also computes coverage with each path setting changed in
     turn, so the report can say how much the number depends on those settings.
+    Each listed gap has a ``stability``: the share of resamples of production in
+    which it stays in the top ``top`` gaps. ``list_all_gaps`` lists every gap
+    instead of the top ``top``, as ``check`` needs.
     """
     if not prod:
         raise ValueError("no production runs")
@@ -463,6 +499,8 @@ def compute_coverage(
         ),
         key=lambda g: (-g.prod_runs, g.path),
     )
+    stability = _gap_stability([g.prod_runs for g in gaps], top)
+    gaps = [g.model_copy(update={"stability": st}) for g, st in zip(gaps, stability, strict=True)]
 
     return CoverageResult(
         prod_runs=n,
@@ -481,7 +519,7 @@ def compute_coverage(
         common=common,
         unseen_estimate=singletons / n,
         settings_range=spread,
-        gaps=gaps[:top],
+        gaps=gaps if list_all_gaps else gaps[:top],
         uncovered_family_ids=sorted(g.family_id for g in gaps),
         eval_only=sorted(
             (

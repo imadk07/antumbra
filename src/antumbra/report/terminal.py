@@ -1,6 +1,6 @@
 """Terminal summary (spec §5)."""
 
-from antumbra.coverage import CoverageResult, Gap
+from antumbra.coverage import STABLE, CoverageResult, Gap
 
 TERMINAL_EXAMPLES = 2
 MAX_EVAL_ONLY = 3
@@ -30,6 +30,8 @@ def render_summary(result: CoverageResult) -> str:
 
 def _gap_details(gap: Gap) -> list[str]:
     facts = f"{gap.prod_runs:,} runs, {gap.runs_with_errors:,} with an error span."
+    if gap.stability is not None and gap.stability < STABLE:
+        facts += f" Place in this list uncertain: kept in {gap.stability:.0%} of resamples."
     if gap.example_urls:
         return [f"{INDENT}{facts} Examples:"] + [
             f"{INDENT}  {url}" for url in gap.example_urls[:TERMINAL_EXAMPLES]

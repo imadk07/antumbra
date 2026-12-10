@@ -7,7 +7,7 @@ an image, HTML or a table cell to the rendered page.
 import re
 
 from antumbra.check import CheckOutcome
-from antumbra.coverage import CoverageResult, Gap
+from antumbra.coverage import STABLE, CoverageResult, Gap
 
 _PUNCTUATION = re.compile(r"([!-/:-@\[-`{-~])")
 MAX_EVAL_ONLY = 10
@@ -36,8 +36,8 @@ def render_markdown(result: CoverageResult) -> str:
         lines += [
             "### Biggest gaps",
             "",
-            "| # | Share | Path | Runs | With an error span | Examples |",
-            "| ---: | ---: | --- | ---: | ---: | --- |",
+            "| # | Share | Path | Runs | With an error span | Stable | Examples |",
+            "| ---: | ---: | --- | ---: | ---: | ---: | --- |",
         ]
         lines += [_gap_row(i, gap) for i, gap in enumerate(result.gaps, start=1)]
         lines.append("")
@@ -97,6 +97,13 @@ def render_check_markdown(outcome: CheckOutcome) -> str:
     return report + f"\n\n**Coverage check failed:**\n\n{failures}"
 
 
+def _stability(gap: Gap) -> str:
+    """Share of resamples that keep the gap in the list; flagged when below ``STABLE``."""
+    if gap.stability is None:
+        return ""
+    return f"{gap.stability:.0%}" + ("" if gap.stability >= STABLE else " (uncertain)")
+
+
 def _gap_row(i: int, gap: Gap) -> str:
     ids = gap.example_run_ids[:MD_EXAMPLES]
     if gap.example_urls:
@@ -107,5 +114,5 @@ def _gap_row(i: int, gap: Gap) -> str:
         examples = ", ".join(escape(r) for r in ids)
     return (
         f"| {i} | {gap.share:.0%} | {escape(gap.path)} | {gap.prod_runs:,} "
-        f"| {gap.runs_with_errors:,} | {examples} |"
+        f"| {gap.runs_with_errors:,} | {_stability(gap)} | {examples} |"
     )

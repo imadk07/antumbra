@@ -149,3 +149,18 @@ def test_max_edits_merges_near_paths_into_the_largest_family_without_chaining() 
     assert near.method == "tool-ngram-bag(n=2, max-edits=1)"
     by_run = {r.run_id: r.covered for r in run_families(prod, evals, max_edits=1)}
     assert sum(by_run.values()) == 7 and not by_run["c0"]
+
+
+def test_gap_stability_separates_a_real_gap_from_one_off_noise() -> None:
+    prod = [make_run(f"big{i}", ["refund"]) for i in range(40)] + [
+        make_run(f"one{i}", ["search"] * (i + 2)) for i in range(8)
+    ]
+
+    result = compute_coverage(prod, [], top=3)
+
+    big, *one_offs = result.gaps
+    assert big.path == "refund" and big.stability == 1.0
+    # Eight one-off families compete for two places: each keeps its place far less often.
+    assert all(g.stability is not None and g.stability < 0.5 for g in one_offs)
+    # Same input, same answer: the resampling is seeded.
+    assert compute_coverage(prod, [], top=3).gaps == result.gaps
