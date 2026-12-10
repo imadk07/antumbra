@@ -1,6 +1,6 @@
 # Antumbra: design spec
 
-Status: design spec. The tool is pre-alpha and the coverage metric is unvalidated (see section 9).
+Status: design spec. The tool is pre-alpha. The first validation study (see section 9 and [validation.md](validation.md)) found no evidence that low coverage predicts failures.
 
 ## 1. One-line pitch
 
@@ -125,6 +125,8 @@ Claim to test: low coverage on a path family predicts a higher failure rate when
 - Compare path representations A, B and C on the same data.
 
 Report the result honestly even if coverage turns out only weakly predictive.
+
+First results: [validation.md](validation.md). On one support agent (300 runs, a prompt change), failures did not concentrate in uncovered families; the most common failure was on a covered path whose eval never tried the breaking input. The Good-Turing unseen estimate matched held-out data on average.
 
 ## 10. Risks and open questions
 

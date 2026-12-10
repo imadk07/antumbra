@@ -80,7 +80,7 @@ Biggest gaps (share of production traffic, 0 eval cases):
 
 - **Trajectory coverage**: the share of production runs whose path family has at least one eval run, with a Wilson score 95% interval.
 - **Common paths coverage**: the same, counting only families with 2+ runs and `--min-share` of traffic. Real agents produce a long tail of one-off paths that pulls the overall number down; this line shows how well the frequent behaviour is tested.
-- **Not yet seen**: the Good-Turing estimate of behaviour the sample has not shown at all, i.e. the share of runs whose path appeared exactly once. It is an estimate, not a measurement, and is unvalidated.
+- **Not yet seen**: the Good-Turing estimate of behaviour the sample has not shown at all, i.e. the share of runs whose path appeared exactly once. It is an estimate, not a measurement. In the [validation study](validation.md) it matched held-out data on average, but a single sample of 75 runs was typically about 6 points off.
 - **Biggest gaps**: uncovered families, largest first, with how many of their runs had an error span and example run ids (trace ids) to open in your tracing tool.
 - **Eval-only families**: eval paths that no production run takes, listed when present.
 

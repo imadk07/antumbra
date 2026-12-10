@@ -22,6 +22,10 @@ The first public release, planned as `v0.1.0`.
 
 - When no tool call is recognised in production traces, the report now says coverage was not measured, and `check` fails, instead of showing 100% (found on Codex's own telemetry, which has no tool-call spans).
 
+### Documentation
+
+- [Validation study 1](docs/validation.md): on one support agent, failures did not concentrate in uncovered path families; the unseen estimate matched held-out data on average.
+
 ### Security
 
 - Only trace structure is read. Attribute values such as prompts, messages and tool arguments are never stored or printed, and names are sanitised for the terminal and escaped in Markdown.
