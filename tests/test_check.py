@@ -1,0 +1,45 @@
+import pytest
+from helpers import make_run
+
+from antumbra.check import run_check
+from antumbra.coverage import compute_coverage
+
+EVALS = [make_run("e0", ["a"])]
+
+
+def coverage(covered: int, uncovered: dict[str, int], n: int = 2):
+    prod = [make_run(f"c{i}", ["a"]) for i in range(covered)]
+    for tool, count in uncovered.items():
+        prod += [make_run(f"{tool}{i}", [tool]) for i in range(count)]
+    return compute_coverage(prod, EVALS, ngram_n=n, top=100)
+
+
+def test_min_coverage_threshold() -> None:
+    result = coverage(6, {"b": 4})
+
+    assert run_check(result, min_coverage=0.6).passed
+    failed = run_check(result, min_coverage=0.61)
+    assert not failed.passed
+    assert failed.failures == ["Coverage 60.0% is below the minimum 61.0%."]
+
+
+def test_baseline_drop_and_new_gaps() -> None:
+    before = coverage(8, {"b": 2})
+    after = coverage(7, {"b": 2, "c": 1})
+
+    assert run_check(after, baseline=before, max_drop=0.1).passed
+    assert not run_check(after, baseline=before, max_drop=0.05).passed
+    new_gap = run_check(after, baseline=before, max_drop=1, max_new_gap=0.05)
+    assert new_gap.failures == [
+        "New uncovered family c holds 10.0% of production traffic (limit 5.0%)."
+    ]
+    # b was already uncovered in the baseline, so it is not new even though it is large
+    assert run_check(after, baseline=before, max_drop=1, max_new_gap=0.15).passed
+
+
+def test_check_refuses_unusable_settings() -> None:
+    result = coverage(1, {})
+    with pytest.raises(ValueError, match="--min-coverage"):
+        run_check(result)
+    with pytest.raises(ValueError, match="same --ngram"):
+        run_check(result, baseline=coverage(1, {}, n=1))

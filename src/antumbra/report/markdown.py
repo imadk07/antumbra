@@ -1,0 +1,79 @@
+"""Markdown report, for pull request comments and CI job summaries.
+
+Every name from a trace is escaped, so a span or tool name cannot add a link,
+an image, HTML or a table cell to the rendered page.
+"""
+
+import re
+
+from antumbra.check import CheckOutcome
+from antumbra.coverage import CoverageResult, Gap
+
+_PUNCTUATION = re.compile(r"([!-/:-@\[-`{-~])")
+MAX_EVAL_ONLY = 10
+MD_EXAMPLES = 3
+
+
+def escape(text: str) -> str:
+    """Backslash-escape every ASCII punctuation character, so it renders as itself."""
+    return _PUNCTUATION.sub(r"\\\1", text)
+
+
+def render_markdown(result: CoverageResult) -> str:
+    lines = [
+        "## Antumbra trajectory coverage",
+        "",
+        f"**{result.coverage:.0%}** of production runs fall in path families the evals cover "
+        f"({result.ci_level:.0%} CI {result.ci_low:.0%} to {result.ci_high:.0%}).",
+        "",
+        "| Production runs | Eval runs | Path families | Covered families |",
+        "| ---: | ---: | ---: | ---: |",
+        f"| {result.prod_runs:,} | {result.eval_runs:,} | {result.families:,} "
+        f"| {result.covered_families:,} |",
+        "",
+    ]
+    if result.gaps:
+        lines += [
+            "### Biggest gaps",
+            "",
+            "| # | Share | Path | Runs | With an error span | Examples |",
+            "| ---: | ---: | --- | ---: | ---: | --- |",
+        ]
+        lines += [_gap_row(i, gap) for i, gap in enumerate(result.gaps, start=1)]
+        lines.append("")
+    else:
+        lines += ["No uncovered path families.", ""]
+    if result.eval_only:
+        lines += [f"**Eval-only families** (no production runs): {len(result.eval_only):,}", ""]
+        lines += [f"- {escape(f.path)}" for f in result.eval_only[:MAX_EVAL_ONLY]]
+        lines.append("")
+    if result.warnings:
+        lines += [f"> **Warning:** {escape(w)}" for w in result.warnings]
+        lines.append("")
+    lines.append(
+        f"<sub>Method: {escape(result.method)} (baseline). "
+        "Uncovered means unchecked, not broken.</sub>"
+    )
+    return "\n".join(lines)
+
+
+def render_check_markdown(outcome: CheckOutcome) -> str:
+    report = render_markdown(outcome.result)
+    if outcome.passed:
+        return report + "\n\n**Coverage check passed.**"
+    failures = "\n".join(f"- {escape(f)}" for f in outcome.failures)
+    return report + f"\n\n**Coverage check failed:**\n\n{failures}"
+
+
+def _gap_row(i: int, gap: Gap) -> str:
+    ids = gap.example_run_ids[:MD_EXAMPLES]
+    if gap.example_urls:
+        examples = ", ".join(
+            f"[{escape(r)}](<{url}>)" for r, url in zip(ids, gap.example_urls, strict=False)
+        )
+    else:
+        examples = ", ".join(escape(r) for r in ids)
+    return (
+        f"| {i} | {gap.share:.0%} | {escape(gap.path)} | {gap.prod_runs:,} "
+        f"| {gap.runs_with_errors:,} | {examples} |"
+    )
