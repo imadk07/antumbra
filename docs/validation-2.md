@@ -44,10 +44,24 @@ Exploratory checks without that path (not pre-registered):
 | H2 v2 | 0/48 | 1/51 | 1.00 |
 | H3a | 4/19 | 1/99 | 0.004 |
 
+## After the fix: failing eval runs no longer count
+
+Study 2 led to a change: Antumbra now reads eval outcomes (`--eval-outcome`, `--eval-labels`), and a failed eval run no longer counts as coverage. Re-running the pre-registered tests with the same oracle applied to the eval runs (one of 14 failed in each version) gives:
+
+| Hypothesis | First group | Second group | Risk ratio (95% CI) | p | Verdict |
+|---|---:|---:|---|---:|---|
+| H1 v1: uncovered vs covered runs | 19/48 (40%) | 13/102 (13%) | 3.1 (1.7 to 5.8) | <0.001 | supported |
+| H1 v2: uncovered vs covered runs | 27/51 (53%) | 1/99 (1%) | 52.4 (7.3 to 374.8) | <0.001 | supported |
+| H2 v1: thin vs deep | 2/26 (8%) | 11/76 (14%) | 0.5 (0.1 to 2.2) | 0.51 | not supported |
+| H2 v2: thin vs deep | 0/48 (0%) | 1/51 (2%) | 0.4 (0.0 to 8.5) | 1.00 | not supported |
+| H3a: uncovered in v1 vs covered in v1 | 23/38 (61%) | 1/99 (1%) | 59.9 (8.4 to 428.3) | <0.001 | supported |
+
+v2's coverage falls from 79% to 66%, and its biggest gap becomes the no-tool path: 19 of 19 runs failed, "taken by 1 failing eval run". This re-run was designed after seeing the results, so it is exploratory: it shows the fix removes the flaw study 2 found, not that coverage predicts failures in general. The same no-tool path still carries most of the effect.
+
 ## What this means
 
 1. **Coverage carried across the change on this agent.** Paths no v1 eval covered held most of v2's failures. Unlike study 1, the signal survives without the dominant path, though only 19 runs remain in that group.
-2. **A failing eval run should not count as coverage.** v2's only failing eval made a path that failed in production every time look covered. Antumbra does not read eval outcomes today. The next change is to read pass or fail for eval runs, as it already does for production, count only passing eval runs as coverage, and list paths covered only by failing evals.
+2. **A failing eval run should not count as coverage.** v2's only failing eval made a path that failed in production every time look covered. Antumbra now reads eval outcomes and leaves failed eval runs out (see above); give it your eval results whenever you have them.
 3. **"Covered but failing" found that path within v2** (19 of 19 failed), but that is in-sample. The test of it across the change (H3b) could not run.
 4. **Thin coverage did not predict failures** once the no-tool path was set aside.
 5. **Most failures are silent.** 26 of v1's 32 failed runs and 22 of v2's 28 show no error span. Error rates alone would miss them; outcome signals are needed.
@@ -68,5 +82,7 @@ The agent, oracle, pre-registration and analysis are in the separate `antumbra-t
 uv run study2.py run v1 150 && uv run study2.py evals v1
 uv run study2.py run v2 150 && uv run study2.py evals v2
 uv run study2.py label v1 && uv run study2.py label v2
+uv run study2.py label-evals v1 && uv run study2.py label-evals v2
 cd ../antumbra && uv run python ../antumbra-testbed/analyze2.py
+uv run python ../antumbra-testbed/analyze2.py --passing-evals-only  # the re-run after the fix
 ```
