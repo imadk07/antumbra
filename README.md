@@ -33,21 +33,28 @@ This generates traces for a synthetic support agent whose evals leave out three 
 
 ```
 Production runs: 2,000    Eval runs: 40
-Path families found: 8
+Path families found: 8 (5 covered by evals)
 Trajectory coverage: 68% (95% CI 66 to 70%)
 Biggest gaps (share of production traffic, 0 eval cases):
   1. 14%  lookup_order > lookup_order > ask_user
+          289 runs, 289 with an error span. Examples: prod-00004, prod-00008
   2.  9%  search_kb > search_web > summarise
+          187 runs, 0 with an error span. Examples: prod-00009, prod-00014
   3.  8%  search_kb > search_kb > search_web > summarise
+          165 runs, 165 with an error span. Examples: prod-00010, prod-00016
 Method: tool-ngram-bag(n=2) (baseline). Uncovered means unchecked, not broken.
 ```
 
-Point `--prod` and `--evals` at your own OTLP/JSON exports (a file or a directory of `.json` / `.jsonl` files), for example from the OpenTelemetry Collector file exporter. Useful flags:
+The examples are trace ids: open them in your tracing tool to see what happened, or pass `--trace-url 'https://your-tracing-tool/trace/{run_id}'` to print links. If an eval family matches no production run, an "Eval-only families" section lists it.
+
+Point `--prod` and `--evals` at your own OTLP/JSON exports (see [Getting traces in](#getting-traces-in)). Useful flags:
 
 - `--ngram N`: path detail level. `1` groups runs by which tools ran. `2` (the default) also distinguishes order and retries.
 - `--format text|json|markdown`: `json` for scripts, `markdown` for pull request comments and CI summaries.
 - `--save FILE`: also write the JSON result, for example as a baseline for `check`.
 - `--top`: how many gaps to list.
+- `--trace-url TEMPLATE`: link each example run into your tracing tool; `{run_id}` is replaced by the trace id.
+- `--ignore-tool GLOB`, `--rename-tool GLOB=NAME` (repeatable): drop noisy tools, or merge names such as `search_v*=search`, before paths are compared.
 - `--max-file-size MIB` (default 512): the largest `.json` file read whole. Larger files are only read as JSON Lines, which streams. It also caps the length of any one JSON Lines line.
 
 If no tool spans are recognised in your traces, or no eval runs are found, Antumbra prints a warning on stderr instead of silently reporting a misleading number.
@@ -58,6 +65,47 @@ Exit codes:
 - `1`: `antumbra check` failed.
 - `2`: bad input, such as a missing path, invalid JSON or no production runs.
 - `3`: an internal error. No trace content is shown; please report it.
+
+## Commands
+
+- `antumbra analyze`: the coverage report.
+- `antumbra check`: the same, then exit `1` if coverage is below `--min-coverage`, fell more than `--max-drop` (default 0.02) from a `--baseline` result, or, with `--max-new-gap SHARE`, if a family that was not uncovered in the baseline now is and holds more than that share of traffic. Coverage is compared as a point estimate; the confidence interval is in the report.
+- `antumbra suggest`: the eval cases to write next, as a Markdown checklist (or `--format json`): one per uncovered family, with its tool sequence, traffic share and example runs.
+
+## Using it in CI
+
+With the GitHub Action, the report goes to the job summary and the job fails when the check fails:
+
+```yaml
+- uses: imadk07/antumbra@main # pin to a release commit SHA once v0.1.0 is out
+  id: coverage
+  with:
+    prod: traces/prod
+    evals: traces/evals
+    min-coverage: "0.6"
+```
+
+Inputs: `prod`, `evals`, `traces`, `eval-filter`, `min-coverage`, `baseline`, `max-drop`, `max-new-gap`, `ngram`, `top`, `trace-url`. Outputs: `coverage`, `passed`, and `result-file`, a JSON result you can keep (for example as an artifact) and pass as `baseline` next time. Without `min-coverage` or `baseline` it only reports.
+
+Anywhere else, run the CLI directly:
+
+```bash
+antumbra check --prod traces/prod --evals traces/evals --min-coverage 0.6 --format markdown --save coverage.json
+```
+
+## Using it from Python
+
+```python
+from pathlib import Path
+
+from antumbra import compute_coverage, read_runs, render_summary
+
+result = compute_coverage(read_runs(Path("traces/prod")), read_runs(Path("traces/evals")))
+print(result.coverage, [gap.tools for gap in result.gaps])
+print(render_summary(result))
+```
+
+The package is typed (`py.typed`). The JSON result has a `schema_version` field, which changes when the format does.
 
 ## Getting traces in
 

@@ -1,0 +1,107 @@
+name: Antumbra trajectory coverage
+description: Measure how much of what your agent does in production is covered by its eval suite, and gate CI on it.
+branding:
+  icon: target
+  color: gray-dark
+
+inputs:
+  prod:
+    description: Production traces (file or directory). Use with evals.
+    default: ""
+  evals:
+    description: Eval-run traces (file or directory). Use with prod.
+    default: ""
+  traces:
+    description: Production and eval traces together. Use with eval-filter.
+    default: ""
+  eval-filter:
+    description: With traces, KEY=VALUE of the attribute that marks eval runs.
+    default: ""
+  min-coverage:
+    description: Fail if coverage is below this share, e.g. 0.6.
+    default: ""
+  baseline:
+    description: An earlier result file (the result-file output of an earlier run) to compare against.
+    default: ""
+  max-drop:
+    description: With baseline, the largest allowed fall in coverage.
+    default: "0.02"
+  max-new-gap:
+    description: With baseline, fail if a newly uncovered family holds more than this share of traffic.
+    default: ""
+  ngram:
+    description: Path detail level (tool-name n-gram size).
+    default: "2"
+  top:
+    description: Number of gaps to list.
+    default: "10"
+  trace-url:
+    description: Link template for example runs, containing {run_id}.
+    default: ""
+
+outputs:
+  coverage:
+    description: Coverage as a share between 0 and 1.
+    value: ${{ steps.run.outputs.coverage }}
+  passed:
+    description: "true if the check passed (always true without min-coverage or baseline)."
+    value: ${{ steps.run.outputs.passed }}
+  result-file:
+    description: Path of the JSON result, for use as a later baseline.
+    value: ${{ steps.run.outputs.result-file }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: "3.13"
+    - id: run
+      shell: bash
+      # Inputs reach the script only as environment variables, never as ${{ }} in the
+      # script text, so an input value cannot inject shell commands.
+      env:
+        IN_PROD: ${{ inputs.prod }}
+        IN_EVALS: ${{ inputs.evals }}
+        IN_TRACES: ${{ inputs.traces }}
+        IN_EVAL_FILTER: ${{ inputs.eval-filter }}
+        IN_MIN_COVERAGE: ${{ inputs.min-coverage }}
+        IN_BASELINE: ${{ inputs.baseline }}
+        IN_MAX_DROP: ${{ inputs.max-drop }}
+        IN_MAX_NEW_GAP: ${{ inputs.max-new-gap }}
+        IN_NGRAM: ${{ inputs.ngram }}
+        IN_TOP: ${{ inputs.top }}
+        IN_TRACE_URL: ${{ inputs.trace-url }}
+      run: |
+        set -euo pipefail
+        python -m venv "$RUNNER_TEMP/antumbra-venv"
+        "$RUNNER_TEMP/antumbra-venv/bin/python" -m pip install --quiet --disable-pip-version-check "$GITHUB_ACTION_PATH"
+        result="$RUNNER_TEMP/antumbra-result.json"
+        if [ -n "$IN_MIN_COVERAGE" ] || [ -n "$IN_BASELINE" ]; then
+          args=(check --max-drop "$IN_MAX_DROP")
+          [ -z "$IN_MIN_COVERAGE" ] || args+=(--min-coverage "$IN_MIN_COVERAGE")
+          [ -z "$IN_BASELINE" ] || args+=(--baseline "$IN_BASELINE")
+          [ -z "$IN_MAX_NEW_GAP" ] || args+=(--max-new-gap "$IN_MAX_NEW_GAP")
+        else
+          args=(analyze)
+        fi
+        args+=(--format markdown --save "$result" --ngram "$IN_NGRAM" --top "$IN_TOP")
+        [ -z "$IN_PROD" ] || args+=(--prod "$IN_PROD")
+        [ -z "$IN_EVALS" ] || args+=(--evals "$IN_EVALS")
+        [ -z "$IN_TRACES" ] || args+=(--traces "$IN_TRACES")
+        [ -z "$IN_EVAL_FILTER" ] || args+=(--eval-filter "$IN_EVAL_FILTER")
+        [ -z "$IN_TRACE_URL" ] || args+=(--trace-url "$IN_TRACE_URL")
+        report="$RUNNER_TEMP/antumbra-report.md"
+        status=0
+        "$RUNNER_TEMP/antumbra-venv/bin/antumbra" "${args[@]}" >"$report" || status=$?
+        cat "$report" >>"$GITHUB_STEP_SUMMARY"
+        if [ "$status" -ne 0 ] && [ "$status" -ne 1 ]; then
+          exit "$status"
+        fi
+        coverage="$("$RUNNER_TEMP/antumbra-venv/bin/python" -c 'import json, sys; print(json.load(open(sys.argv[1]))["coverage"])' "$result")"
+        {
+          echo "coverage=$coverage"
+          echo "passed=$([ "$status" -eq 0 ] && echo true || echo false)"
+          echo "result-file=$result"
+        } >>"$GITHUB_OUTPUT"
+        exit "$status"
