@@ -8,7 +8,7 @@ The command line is the main interface. The same steps are available from Python
     print(render_summary(result))
 """
 
-__version__ = "0.0.1"
+__version__ = "0.1.0"
 
 from antumbra.check import CheckOutcome, run_check
 from antumbra.coverage import (
