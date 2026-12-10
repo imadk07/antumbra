@@ -42,6 +42,7 @@ All four take the same inputs; `doctor` takes `--ignore-tool` and `--rename-tool
 | `--max-edits N` | Default `0`. Merge families whose paths differ by at most `N` inserted or deleted steps (a different tool in the same place counts as two), so near-identical paths stop splitting the long tail. Families are taken largest first; each joins the largest group whose leading path is within `N` edits, or leads a new group. Only leaders are compared, so near matches cannot chain. With `--outcomes`, paths whose failed steps differ are never merged. |
 | `--ignore-tool GLOB` | Leave out matching tools, e.g. `debug_*`. Repeatable. |
 | `--rename-tool GLOB=NAME` | Rename matching tools, e.g. `search_v*=search`. Repeatable; the first matching rule wins. |
+| `--eval-case KEY` | The span attribute that names an eval case, e.g. `eval.case_id`. Agents do not take the same path every run, so run each case several times: when some case has 2+ runs, the report adds the coverage one run of the suite gives on average, and lists covered paths it reaches less than 90% of the time. The id is hashed and never kept. |
 | `--risky-tool GLOB` | Tools whose mistakes cost most, e.g. `'refund*'` or `'delete_*'`. Repeatable. The report adds coverage of the runs that call one, next to traffic-weighted coverage, and always lists their gaps however rare; `suggest` puts them first. Matched against tool names after `--rename-tool`. Not taken by `doctor`. |
 | `--min-share SHARE` | Default `0.01`. Common paths are families with 2+ runs and at least this share of traffic (`analyze` and `check`). |
 
@@ -99,6 +100,7 @@ Biggest gaps (share of production traffic, 0 eval cases):
 - **Across path settings**: coverage recomputed with one path setting changed at a time (`--ngram` 1, 2 and 3, `--outcomes` on or off, `--collapse-repeats` on or off, `--max-edits` 0 or 1), and the change that moves it most. A wide range means the headline number depends on how paths are defined; pick the setting that matches what you mean by "the same behaviour" before gating on it. A spread over 15 points also prints a warning. In JSON: `settings_range`.
 - **Biggest gaps**: uncovered families, largest first, with how many of their runs had an error span and example run ids (trace ids) to open in your tracing tool. Each gap is resampled 200 times (a seeded Poisson bootstrap of production runs): when it stays in the top `--top` in fewer than 80% of resamples, the report says its place in the list is uncertain, so a small gap that only made the list by chance is not mistaken for a priority. In JSON: `stability`.
 - **Production outcomes** (with `--outcome` or `--labels`): how many labelled production runs failed. Each gap also shows its failed runs.
+- **Repeated evals** (with `--eval-case`, once a case has 2+ runs): the coverage one run of the suite gives on average. A case reaches a path with the share of its runs that passed on it; a path counts with the chance that at least one case reaches it. Covered paths reached less than 90% of the time are listed as reached only by chance. In JSON: `repeats`.
 - **Risky paths coverage** (with `--risky-tool`): coverage of the production runs that call a risky tool, with its interval, the share of traffic they carry and how many of their families are uncovered. Each gap says whether it calls one. In JSON: `risky`, and `risky` on each gap.
 - **Eval outcomes** (with `--eval-outcome` or `--eval-labels`): how many eval runs failed and so do not count as coverage. A gap that a failing eval run took says so, and `suggest` says to fix the agent or that eval before writing another case. In JSON: `failed_eval_runs`, and `failing_eval_runs` on each gap.
 - **Covered but failing in production** (with outcomes): covered families whose failure rate is above the overall rate even at the low end of its 95% Wilson interval. The eval takes the path but probably does not try the inputs that fail; the failed runs are listed first. In JSON: `covered_failing`.
@@ -138,6 +140,7 @@ The action runs `check` (or `analyze` when no gate is set), writes the Markdown 
 | `min-common-coverage` | | Fail below this common-path coverage. |
 | `min-risky-coverage` | | Fail below this coverage of runs that call a risky tool. |
 | `risky-tools` | | Risky tool globs, one per line. |
+| `eval-case` | | Span attribute naming an eval case, for repeated eval runs. |
 | `min-share` | `0.01` | Traffic share that makes a family common. |
 | `baseline` | | An earlier `result-file` to compare against. |
 | `max-drop` | `0.02` | With `baseline`, the largest allowed fall in coverage. |

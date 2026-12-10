@@ -332,3 +332,22 @@ def test_split_runs_gives_eval_runs_their_own_outcome_rule(tmp_path: Path) -> No
         tmp_path, ("run.kind", "eval"), outcome=parse_outcome("feedback.score<0.5")
     )
     assert all(r.failed is None for r in unrated)
+
+
+def test_eval_case_ids_group_repeats_without_keeping_the_id(tmp_path: Path) -> None:
+    def run(trace: str, attrs: dict[str, synth.AttrValue]) -> dict[str, object]:
+        return synth.span(trace, f"{trace}-s", "agent", start_ns=0, end_ns=1, attrs=attrs)
+
+    spans = [
+        run("e1", {"eval.case_id": "refund-for-jane@example.com"}),
+        run("e2", {"eval.case_id": "refund-for-jane@example.com"}),
+        run("e3", {"eval.case_id": 7}),
+        run("e4", {}),
+    ]
+    (tmp_path / "t.json").write_text(json.dumps(synth.request(spans)))
+
+    runs = {r.run_id: r.case for r in read_runs(tmp_path, case_key="eval.case_id")}
+
+    assert runs["e1"] == runs["e2"] and runs["e1"] is not None
+    assert runs["e3"] not in (None, runs["e1"]) and runs["e4"] is None
+    assert "jane" not in json.dumps(runs)

@@ -68,6 +68,9 @@ inputs:
   eval-labels:
     description: Which eval runs failed, from a JSON Lines file of {"run_id", "failed"}. Failed eval runs do not count as coverage.
     default: ""
+  eval-case:
+    description: The span attribute that names an eval case, e.g. "eval.case_id". With cases run more than once, reports the coverage one suite run gives on average.
+    default: ""
   thin-share:
     description: Thinly covered families carry at least this share of traffic...
     default: "0.05"
@@ -128,6 +131,7 @@ runs:
         IN_LABELS: ${{ inputs.labels }}
         IN_EVAL_OUTCOME: ${{ inputs.eval-outcome }}
         IN_EVAL_LABELS: ${{ inputs.eval-labels }}
+        IN_EVAL_CASE: ${{ inputs.eval-case }}
         IN_THIN_SHARE: ${{ inputs.thin-share }}
         IN_MIN_CASES: ${{ inputs.min-cases }}
         IN_TOP: ${{ inputs.top }}
@@ -162,6 +166,7 @@ runs:
         [ -z "$IN_LABELS" ] || args+=(--labels "$IN_LABELS")
         [ -z "$IN_EVAL_OUTCOME" ] || args+=(--eval-outcome "$IN_EVAL_OUTCOME")
         [ -z "$IN_EVAL_LABELS" ] || args+=(--eval-labels "$IN_EVAL_LABELS")
+        [ -z "$IN_EVAL_CASE" ] || args+=(--eval-case "$IN_EVAL_CASE")
         args+=(--thin-share "$IN_THIN_SHARE" --min-cases "$IN_MIN_CASES")
         while IFS= read -r glob; do
           [ -z "$glob" ] || args+=(--risky-tool "$glob")

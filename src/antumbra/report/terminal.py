@@ -5,6 +5,7 @@ from antumbra.coverage import STABLE, CoverageResult, CoveredFamily, Gap
 TERMINAL_EXAMPLES = 2
 MAX_EVAL_ONLY = 3
 MAX_ATTENTION = 5
+MAX_FLAKY = 5
 INDENT = " " * 10
 
 
@@ -73,6 +74,17 @@ def _tail_lines(result: CoverageResult) -> list[str]:
             f"calling {', '.join(r.globs)}; {r.uncovered_families:,} of {r.families:,} "
             "families uncovered"
         )
+    if (rp := result.repeats) is not None:
+        lines.append(
+            f"Repeated evals: one run of the suite covers an expected {rp.expected_coverage:.0%} "
+            f"of production ({rp.repeated_cases:,} of {rp.cases:,} cases run more than once, "
+            f"{rp.eval_runs:,} eval runs)"
+        )
+        lines += [
+            f"  Reached only by chance: {f.path}, {f.share:.0%} of traffic, covered by one suite "
+            f"run {f.probability:.0%} of the time"
+            for f in rp.flaky[:MAX_FLAKY]
+        ]
     if result.unseen_estimate is not None:
         lines.append(
             f"Not yet seen: an estimated {result.unseen_estimate:.0%} of production runs follow "

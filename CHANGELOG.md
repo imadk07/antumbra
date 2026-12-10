@@ -14,6 +14,7 @@ The first public release, planned as `v0.1.0`.
 - Eval outcomes from `--eval-outcome` or `--eval-labels`: a failed eval run does not count as coverage, and a gap that a failing eval run took says so. With `--traces`, eval runs no longer take their outcome from `--outcome`.
 - Thinly covered families: covered paths with 5%+ of traffic and fewer than 3 eval runs (`--thin-share`, `--min-cases`). `suggest` now lists failing, uncovered and thin paths, each JSON item with a `kind`.
 - A planted-gap benchmark (`scripts/planted_benchmark.py`, `docs/benchmark.md`) that checks family recovery and how far path settings move coverage against known truth.
+- `--eval-case KEY`: with eval cases run more than once, the coverage one suite run gives on average, and the covered paths it reaches less than 90% of the time. Case ids are hashed, never kept.
 - `--risky-tool GLOB`: coverage of the runs that call a risky tool, next to traffic-weighted coverage. Risky gaps are always listed and come first in `suggest`; `check --min-risky-coverage` gates on them.
 - `antumbra doctor`: what was recognised in the traces and the path settings that suit them, each with the measurement behind it. It warns when paths do not repeat, as with open-ended agents, where coverage says little, and recommends `--max-edits 1` when 5% or more of runs are on a rare path one step from a common one.
 - `antumbra suggest`: a checklist of eval cases to write, one per uncovered family; failure-driven gaps name the failing tools and recommend fault injection.

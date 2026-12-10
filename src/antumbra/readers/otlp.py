@@ -104,6 +104,7 @@ def read_runs(
     warnings: list[str] | None = None,
     by_session: bool = False,
     outcome: OutcomeRule | None = None,
+    case_key: str | None = None,
 ) -> list[Run]:
     """Read every run under ``path``: a file, ``-`` for stdin, or a directory walked recursively.
 
@@ -114,8 +115,10 @@ def read_runs(
     read as JSON Lines, never whole. Structural warnings (no trace text) are
     appended to ``warnings``. With ``outcome``, a run's ``failed`` is set from
     the numeric or boolean attribute it names; the value itself is not kept.
+    With ``case_key``, a run's ``case`` is a hash of that attribute's value, so
+    repeated runs of one eval case can be grouped; the value itself is not kept.
     """
-    runs, _ = _read(path, max_file_bytes, warnings, None, by_session, outcome)
+    runs, _ = _read(path, max_file_bytes, warnings, None, by_session, outcome, case_key=case_key)
     return runs
 
 
@@ -128,6 +131,7 @@ def split_runs(
     by_session: bool = False,
     outcome: OutcomeRule | None = None,
     eval_outcome: OutcomeRule | None = None,
+    case_key: str | None = None,
 ) -> tuple[list[Run], list[Run]]:
     """Read ``path`` and split it into (production, eval) runs.
 
@@ -135,9 +139,12 @@ def split_runs(
     attribute ``match = (key, value)``. Attribute values are compared, never kept.
     Production runs take ``failed`` from ``outcome``, eval runs from ``eval_outcome``.
     """
-    runs, matched = _read(path, max_file_bytes, warnings, match, by_session, outcome, eval_outcome)
+    runs, matched = _read(
+        path, max_file_bytes, warnings, match, by_session, outcome, eval_outcome, case_key
+    )
     evals = [r for r in runs if r.run_id in matched]
-    return [r for r in runs if r.run_id not in matched], evals
+    prod = [r.model_copy(update={"case": None}) for r in runs if r.run_id not in matched]
+    return prod, evals
 
 
 def _read(
@@ -148,12 +155,14 @@ def _read(
     by_session: bool = False,
     outcome: OutcomeRule | None = None,
     eval_outcome: OutcomeRule | None = None,
+    case_key: str | None = None,
 ) -> tuple[list[Run], set[str]]:
     grouped: dict[str, tuple[str, dict[str, Step]]] = {}
     failed: dict[str, bool] = {}  # trace id -> any span failed, for traces with the attribute
     eval_failed: dict[str, bool] = {}  # the same under ``eval_outcome``
     matched: set[str] = set()
     session_of: dict[str, str] = {}
+    case_of: dict[str, str] = {}
     duplicates = 0
     for file in _trace_files(path):
         source = STDIN_NAME if file == STDIN else str(file)
@@ -164,6 +173,10 @@ def _read(
                     session = _session_run_id(raw)
                     if session is not None:
                         session_of[trace_id] = session
+                if case_key is not None and trace_id not in case_of:
+                    case = _hashed_attr(raw, (case_key,), "case-")
+                    if case is not None:
+                        case_of[trace_id] = case
                 for rule, verdicts in ((outcome, failed), (eval_outcome, eval_failed)):
                     if rule is not None and (verdict := _outcome(raw, rule)) is not None:
                         verdicts[trace_id] = verdicts.get(trace_id, False) or verdict
@@ -184,8 +197,11 @@ def _read(
     unit_matched: set[str] = set()
     unit_failed: dict[str, bool] = {}
     unit_eval_failed: dict[str, bool] = {}
+    unit_case: dict[str, str] = {}
     for trace_id, (source, steps) in grouped.items():
         unit = session_of.get(trace_id) or _clean(trace_id)
+        if trace_id in case_of:
+            unit_case.setdefault(unit, case_of[trace_id])
         units.setdefault(unit, (source, []))[1].extend(steps.values())
         for verdicts, unit_verdicts in ((failed, unit_failed), (eval_failed, unit_eval_failed)):
             if trace_id in verdicts:
@@ -198,6 +214,7 @@ def _read(
             source=source,
             steps=tuple(sorted(steps, key=lambda s: (s.start_ns, s.end_ns, s.span_id))),
             failed=(unit_eval_failed if unit in unit_matched else unit_failed).get(unit),
+            case=unit_case.get(unit),
         )
         for unit, (source, steps) in units.items()
     ]
@@ -206,13 +223,26 @@ def _read(
 
 def _session_run_id(raw: JsonObj) -> str | None:
     """``session-`` and a hash of the span's session id, if it has one. The id itself is dropped."""
+    return _hashed_attr(raw, SESSION_KEYS, "session-")
+
+
+def _hashed_attr(raw: JsonObj, keys: tuple[str, ...], prefix: str) -> str | None:
+    """``prefix`` and a hash of the first string or integer attribute in ``keys``.
+
+    The value itself is dropped, so an identifier that names a user never reaches a report.
+    """
     for attr in _list(raw, "attributes"):
-        if attr.get("key") not in SESSION_KEYS:
+        if attr.get("key") not in keys:
             continue
         value = attr.get("value")
-        text = cast(JsonObj, value).get("stringValue") if isinstance(value, dict) else None
+        if not isinstance(value, dict):
+            continue
+        typed = cast(JsonObj, value)
+        text = typed.get("stringValue", typed.get("intValue"))
+        if isinstance(text, int) and not isinstance(text, bool):
+            text = str(text)
         if isinstance(text, str) and text:
-            return "session-" + hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+            return prefix + hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
     return None
 
 

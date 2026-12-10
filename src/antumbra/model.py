@@ -36,3 +36,5 @@ class Run(BaseModel):
     steps: tuple[Step, ...]
     # Production outcome, from --outcome or --labels: True failed, False passed, None unknown.
     failed: bool | None = None
+    # Eval case, from --eval-case: a hash of the case id, so repeats of one case can be grouped.
+    case: str | None = None

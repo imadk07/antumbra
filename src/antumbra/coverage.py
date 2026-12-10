@@ -34,6 +34,7 @@ SETTINGS_RANGE_WARN = 0.15  # warn when other path settings move coverage more t
 DEFAULT_THIN_SHARE = 0.05  # covered families with this share of traffic or more...
 DEFAULT_MIN_CASES = 3  # ...and fewer eval runs than this are thinly covered
 DEFAULT_MIN_SHARE = 0.01
+FLAKY_BELOW = 0.9  # a covered family one suite run reaches less often than this is flaky
 SCHEMA_VERSION = 1
 Z_95 = 1.959963984540054  # two-sided 95% normal quantile
 
@@ -113,6 +114,33 @@ class RiskyCoverage(BaseModel):
     uncovered_families: int
 
 
+class FlakyFamily(BaseModel):
+    """A covered family that a single run of the eval suite reaches only some of the time."""
+
+    family_id: str
+    path: str
+    prod_runs: int
+    share: float
+    probability: float
+    cases: int
+
+
+class RepeatCoverage(BaseModel):
+    """Coverage when eval cases are run more than once: agents do not take the same path every time.
+
+    ``expected_coverage`` is the coverage one run of the whole suite gives on
+    average: each covered family counts with the probability that at least one
+    case reaches it, from how often each case's runs did.
+    """
+
+    cases: int
+    eval_runs: int
+    repeated_cases: int
+    expected_coverage: float
+    flaky_below: float
+    flaky: list[FlakyFamily]
+
+
 class SettingVariant(BaseModel):
     """Coverage with one path setting changed from the one in use."""
 
@@ -150,6 +178,7 @@ class CoverageResult(BaseModel):
     tool_rules: list[str] = []
     common: CommonCoverage | None = None
     risky: RiskyCoverage | None = None
+    repeats: RepeatCoverage | None = None
     unseen_estimate: float | None = None
     settings_range: SettingsRange | None = None
     labelled_runs: int = 0
@@ -163,6 +192,60 @@ class CoverageResult(BaseModel):
     uncovered_family_ids: list[str] = []
     eval_only: list[EvalOnlyFamily] = []
     warnings: list[str] = []
+
+
+def _repeat_coverage(
+    evals: Sequence[Run],
+    families: dict[FamilyKey, "_Family"],
+    eval_families: dict[FamilyKey, "_Family"],
+    ngram_n: int,
+    n: int,
+) -> RepeatCoverage | None:
+    """Expected coverage of one suite run, when some eval case has 2+ runs; else None.
+
+    A case reaches a family with probability p, the share of its runs that passed
+    on a path in that family (failed runs count in the share but never reach).
+    One suite run covers the family with probability 1 - product of (1 - p) over
+    cases. A run without a case id is a case of its own, with p of 0 or 1.
+    """
+    runs_of: dict[str, list[str]] = {}
+    for run in evals:
+        runs_of.setdefault(run.case or "run-" + run.run_id, []).append(run.run_id)
+    if all(len(ids) < 2 for ids in runs_of.values()):
+        return None
+    family_of = {rid: key for key, f in eval_families.items() for rid in f.run_ids}
+    flaky: list[FlakyFamily] = []
+    expected = 0.0
+    for key, family in families.items():
+        if key not in eval_families:
+            continue
+        miss, reaching = 1.0, 0
+        for ids in runs_of.values():
+            hits = sum(family_of.get(rid) == key for rid in ids)
+            if hits:
+                reaching += 1
+                miss *= 1 - hits / len(ids)
+        probability = 1 - miss
+        expected += probability * len(family.run_ids)
+        if probability < FLAKY_BELOW:
+            flaky.append(
+                FlakyFamily(
+                    family_id=family_id(key, ngram_n),
+                    path=format_path(family.representative()),
+                    prod_runs=len(family.run_ids),
+                    share=len(family.run_ids) / n,
+                    probability=probability,
+                    cases=reaching,
+                )
+            )
+    return RepeatCoverage(
+        cases=len(runs_of),
+        eval_runs=len(evals),
+        repeated_cases=sum(1 for ids in runs_of.values() if len(ids) >= 2),
+        expected_coverage=expected / n,
+        flaky_below=FLAKY_BELOW,
+        flaky=sorted(flaky, key=lambda f: (-f.prod_runs, f.path)),
+    )
 
 
 def _is_risky(family: "_Family", globs: Sequence[str]) -> bool:
@@ -574,6 +657,10 @@ def compute_coverage(
     one, and each gap says whether it does, so a rare refund path is not hidden
     behind common harmless ones.
 
+    When eval cases are run more than once (``Run.case`` groups the repeats),
+    ``repeats`` reports the coverage one run of the suite gives on average, and
+    the covered families it reaches less than 90% of the time.
+
     Eval runs marked failed (``Run.failed``) do not count as coverage: an eval
     that takes a path and fails has not shown the path works. Each gap counts
     the failing eval runs that took it in ``failing_eval_runs``.
@@ -652,6 +739,7 @@ def compute_coverage(
                 "No production run calls a tool matching --risky-tool "
                 f"{', '.join(risky_tools)}; check the tool names in antumbra doctor."
             )
+    repeats = _repeat_coverage(evals, families, eval_families, ngram_n, n)
     singletons = sum(1 for f in families.values() if len(f.run_ids) == 1)
     coverage = covered_runs / n
     spread: SettingsRange | None = None
@@ -712,6 +800,7 @@ def compute_coverage(
         measured=prod_has_tools,
         common=common,
         risky=risky,
+        repeats=repeats,
         unseen_estimate=singletons / n,
         settings_range=spread,
         labelled_runs=labelled,

@@ -241,3 +241,35 @@ def test_risky_paths_get_their_own_coverage_and_always_make_the_gap_list() -> No
         ("escalate", False),
         ("lookup_order > issue_refund (error)", True),
     ]
+
+
+def test_repeated_eval_cases_give_expected_coverage_and_flag_paths_reached_by_chance() -> None:
+    prod = [make_run(f"x{i}", ["lookup", "refund"]) for i in range(50)] + [
+        make_run(f"y{i}", ["lookup", "escalate"]) for i in range(50)
+    ]
+
+    def case(run_id: str, tools: list[str], name: str, *, failed: bool = False) -> Run:
+        return make_run(run_id, tools).model_copy(update={"case": name, "failed": failed})
+
+    evals = [
+        # Case a takes the refund path in half its runs; case b always escalates, but one of
+        # its two runs failed, so it reaches escalate half the time too.
+        case("a1", ["lookup", "refund"], "a"),
+        case("a2", ["lookup", "refund"], "a"),
+        case("a3", ["lookup", "escalate"], "a"),
+        case("a4", ["lookup", "escalate"], "a"),
+        case("b1", ["lookup", "escalate"], "b"),
+        case("b2", ["lookup", "escalate"], "b", failed=True),
+    ]
+
+    result = compute_coverage(prod, evals)
+
+    assert result.coverage == 1.0  # every path was taken by some passing eval run
+    assert result.repeats is not None
+    # refund: 1 - (1 - 2/4) = 0.5; escalate: 1 - (1 - 2/4)(1 - 1/2) = 0.75
+    assert result.repeats.expected_coverage == pytest.approx((50 * 0.5 + 50 * 0.75) / 100)
+    assert [(f.path, f.probability) for f in result.repeats.flaky] == [
+        ("lookup > escalate", 0.75),
+        ("lookup > refund", 0.5),
+    ]
+    assert compute_coverage(prod, evals[:1]).repeats is None  # no case ran twice

@@ -149,6 +149,14 @@ EvalLabels = Annotated[
         "Failed eval runs do not count as coverage. Wins over --eval-outcome."
     ),
 ]
+EvalCase = Annotated[
+    str | None,
+    typer.Option(
+        help="The span attribute that names an eval case, e.g. 'eval.case_id'. When cases run "
+        "more than once, the report adds the coverage one suite run gives on average and the "
+        "paths evals reach only some of the time. The id is hashed, never kept.",
+    ),
+]
 ThinShare = Annotated[
     float,
     typer.Option(
@@ -241,6 +249,7 @@ class Inputs:
     labels: Path | None = None
     eval_outcome: str | None = None
     eval_labels: Path | None = None
+    eval_case: str | None = None
 
     def read(self, limit: int, warnings: list[str]) -> tuple[list[Run], list[Run]]:
         """(production runs, eval runs), each with outcomes from its own options."""
@@ -280,6 +289,7 @@ class Inputs:
                 by_session=self.group_by is GroupBy.session,
                 outcome=rule,
                 eval_outcome=eval_rule,
+                case_key=self.eval_case,
             )
         if self.eval_filter is not None:
             raise ValueError("--eval-filter only works with --traces")
@@ -302,6 +312,7 @@ class Inputs:
                 warnings=warnings,
                 by_session=by_session,
                 outcome=eval_rule,
+                case_key=self.eval_case,
             ),
         )
 
@@ -397,6 +408,7 @@ def analyze(
     labels: Labels = None,
     eval_outcome: EvalOutcomeOpt = None,
     eval_labels: EvalLabels = None,
+    eval_case: EvalCase = None,
     ngram: Ngram = 2,
     outcomes: Outcomes = False,
     collapse_repeats: CollapseRepeats = False,
@@ -415,7 +427,16 @@ def analyze(
 ) -> None:
     """Compare production trajectories against eval trajectories and report coverage."""
     inputs = Inputs(
-        prod, evals, traces, eval_filter, group_by, outcome, labels, eval_outcome, eval_labels
+        prod,
+        evals,
+        traces,
+        eval_filter,
+        group_by,
+        outcome,
+        labels,
+        eval_outcome,
+        eval_labels,
+        eval_case,
     )
     result = _guard(
         lambda: _analyze(
@@ -455,6 +476,7 @@ def check(
     labels: Labels = None,
     eval_outcome: EvalOutcomeOpt = None,
     eval_labels: EvalLabels = None,
+    eval_case: EvalCase = None,
     min_coverage: Annotated[
         float | None,
         typer.Option(min=0.0, max=1.0, help="Fail if coverage is below this share, e.g. 0.6."),
@@ -521,7 +543,16 @@ def check(
     )
     base = _load_baseline(baseline) if baseline is not None else None
     inputs = Inputs(
-        prod, evals, traces, eval_filter, group_by, outcome, labels, eval_outcome, eval_labels
+        prod,
+        evals,
+        traces,
+        eval_filter,
+        group_by,
+        outcome,
+        labels,
+        eval_outcome,
+        eval_labels,
+        eval_case,
     )
     full = _guard(
         lambda: _analyze(
@@ -582,6 +613,7 @@ def suggest(
     labels: Labels = None,
     eval_outcome: EvalOutcomeOpt = None,
     eval_labels: EvalLabels = None,
+    eval_case: EvalCase = None,
     ngram: Ngram = 2,
     outcomes: Outcomes = False,
     collapse_repeats: CollapseRepeats = False,
@@ -600,7 +632,16 @@ def suggest(
 ) -> None:
     """List the eval cases to write next: one per uncovered family, largest first."""
     inputs = Inputs(
-        prod, evals, traces, eval_filter, group_by, outcome, labels, eval_outcome, eval_labels
+        prod,
+        evals,
+        traces,
+        eval_filter,
+        group_by,
+        outcome,
+        labels,
+        eval_outcome,
+        eval_labels,
+        eval_case,
     )
     result = _guard(
         lambda: _analyze(
