@@ -12,10 +12,19 @@ The first public release, planned as `v0.1.0`.
 - `antumbra check`: a CI gate on minimum coverage, common-path coverage, a drop against a saved baseline, or a new gap above a traffic share.
 - `antumbra suggest`: a checklist of eval cases to write, one per uncovered family; failure-driven gaps name the failing tools and recommend fault injection.
 - Common-path coverage (families with 2+ runs and `--min-share` of traffic) and a Good-Turing estimate of behaviour not yet seen.
-- Path options: `--ngram`, `--outcomes` (mark failed steps), `--collapse-repeats`, `--ignore-tool` and `--rename-tool`.
-- OTLP/JSON reader for the OpenInference and OpenTelemetry GenAI conventions: files, directories, gzip and stdin; one trace set split by `--eval-filter`.
+- `--group-by session` counts the traces of one conversation (`session.id` or `gen_ai.conversation.id`) as one run; the session id is hashed and never kept.
+- Path options: `--ngram`, `--outcomes` (mark failed steps), `--collapse-repeats`, `--max-edits` (merge near-identical paths), `--ignore-tool` and `--rename-tool`.
+- OTLP/JSON reader for the OpenInference, OpenTelemetry GenAI and Traceloop/OpenLLMetry conventions: files, directories, gzip and stdin; one trace set split by `--eval-filter`.
 - Text, JSON and Markdown output, `--save` for baselines, and `--trace-url` links into tracing tools.
-- A GitHub Action that writes the report to the job summary, and a typed Python API.
+- A GitHub Action that writes the report to the job summary, and a typed Python API, including `run_families` to join each run's family and coverage with your own labels.
+
+### Fixed during field tests
+
+- When no tool call is recognised in production traces, the report now says coverage was not measured, and `check` fails, instead of showing 100% (found on Codex's own telemetry, which has no tool-call spans).
+
+### Documentation
+
+- [Validation study 1](docs/validation.md): on one support agent, failures did not concentrate in uncovered path families; the unseen estimate matched held-out data on average.
 
 ### Security
 

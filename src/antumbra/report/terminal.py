@@ -39,6 +39,8 @@ def _gap_details(gap: Gap) -> list[str]:
 
 
 def _coverage_line(result: CoverageResult) -> str:
+    if not result.measured:
+        return "Trajectory coverage: not measured (no tool calls recognised in production)"
     return "Trajectory coverage: " + _with_interval(
         result.coverage, result.ci_low, result.ci_high, result.ci_level
     )
@@ -47,6 +49,8 @@ def _coverage_line(result: CoverageResult) -> str:
 def _tail_lines(result: CoverageResult) -> list[str]:
     """Coverage of the common families, and the estimated share of unseen behaviour."""
     lines: list[str] = []
+    if not result.measured:
+        return lines
     if (c := result.common) is not None:
         covered = _with_interval(c.coverage, c.ci_low, c.ci_high, result.ci_level)
         lines.append(

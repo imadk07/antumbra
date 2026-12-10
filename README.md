@@ -25,7 +25,7 @@ Eval suites are written by hand, so they test what someone imagined. Production 
 Antumbra reads the OpenTelemetry traces you already have, reduces every run to its sequence of tool calls, and tells you **what share of production traffic follows paths your evals never take**, with a confidence interval and the biggest gaps listed. It runs locally or as a GitHub Action, keeps no prompt or user text, and can fail a build when coverage drops.
 
 > [!NOTE]
-> **Pre-alpha.** Antumbra does not judge your agent; it audits your tests. *Uncovered means unchecked, not broken.* Whether low coverage predicts failures is an open question that a validation study will test.
+> **Pre-alpha.** Antumbra does not judge your agent; it audits your tests. *Uncovered means unchecked, not broken.* A [first validation study](https://github.com/imadk07/antumbra/blob/main/docs/validation.md) found no evidence that low coverage predicts where failures appear, so read coverage as how much of production your evals run, not as a failure forecast.
 
 ## Features
 
@@ -33,7 +33,7 @@ Antumbra reads the OpenTelemetry traces you already have, reduces every run to i
 - **The gaps, ranked.** The largest uncovered path families, how many of their runs had errors, and example trace ids or links into your tracing tool.
 - **A to-do list of evals.** `antumbra suggest` turns gaps into eval cases to write, and flags gaps that need fault injection rather than a new input.
 - **A CI gate.** Fail on a minimum coverage, a drop against a saved baseline, or a new gap above a traffic share. Markdown output for job summaries and PR comments.
-- **Vendor neutral.** Plain OTLP/JSON with the OpenInference or OpenTelemetry GenAI conventions, from any OpenTelemetry pipeline, for example the Collector's file exporter. Works alongside Langfuse, Phoenix or Braintrust rather than instead of them.
+- **Vendor neutral.** Plain OTLP/JSON with the OpenInference, OpenTelemetry GenAI or Traceloop/OpenLLMetry conventions, from any OpenTelemetry pipeline, for example the Collector's file exporter. Works alongside Langfuse, Phoenix or Braintrust rather than instead of them.
 - **Private by design.** Only structure is read. Prompts, messages and tool arguments are never stored or printed.
 - **Deterministic and fast.** No LLM in the loop: the same traces give the same number. 100,000 runs in about 5 seconds.
 
@@ -82,7 +82,7 @@ antumbra check --prod examples/demo/prod --evals examples/demo/evals --min-cover
 
 1. **Read.** Spans are grouped into runs by trace id. Only structure is kept: span ids, kinds, names, times and status.
 2. **Path.** Each run becomes its ordered tool calls, e.g. `lookup_order > lookup_order > ask_user`. With `--outcomes`, failed steps are marked: `lookup_order (error) > lookup_order`.
-3. **Family.** Paths with the same bag of tool-name n-grams form one family, with a stable `family_id`.
+3. **Family.** Paths with the same bag of tool-name n-grams form one family, with a stable `family_id`. With `--max-edits N`, families whose paths differ by at most `N` steps are merged.
 4. **Coverage.** The share of production runs whose family has at least one eval run. A family that production uses and no eval reaches is a gap.
 
 ## Use it in CI
@@ -112,6 +112,7 @@ print(render_summary(result))
 
 - **[Usage reference](https://github.com/imadk07/antumbra/blob/main/docs/usage.md)**: every command and option, exit codes, the Action, the Python API, and how to export traces.
 - **[Design spec](https://github.com/imadk07/antumbra/blob/main/docs/spec.md)**: the problem, prior art, the approaches considered, and the validation plan.
+- **[Validation study](https://github.com/imadk07/antumbra/blob/main/docs/validation.md)**: does low coverage predict failures? The first results, reported as they came out.
 - **[Changelog](https://github.com/imadk07/antumbra/blob/main/CHANGELOG.md)**
 
 ## Privacy
@@ -122,13 +123,13 @@ Standard instrumentation uses fixed names such as `lookup_order`. If your own in
 
 ## Status and limitations
 
-Antumbra is pre-alpha and the metric is unvalidated. Known limits today:
+Antumbra is pre-alpha. In the [first validation study](https://github.com/imadk07/antumbra/blob/main/docs/validation.md), low coverage did not predict failures. Known limits today:
 
-- Tool calls are recognised in the OpenInference and OpenTelemetry GenAI conventions only.
-- One run is one trace: multi-turn sessions spread over several traces are split, parallel tool calls are ordered by start time, and sub-agent calls are flattened.
-- Coverage is necessary, not sufficient: an eval that takes the right path but checks nothing still counts as covering it.
+- Tool calls are recognised in the OpenInference, OpenTelemetry GenAI and Traceloop/OpenLLMetry conventions only.
+- A run is one trace, or one session with `--group-by session`. Parallel tool calls are ordered by start time, and sub-agent calls are flattened.
+- Coverage is necessary, not sufficient: an eval that takes the right path but checks nothing, or never tries the input that breaks it, still counts as covering it. In the validation study, the most common failure sat in a covered family.
 
-The roadmap is in the [design spec](https://github.com/imadk07/antumbra/blob/main/docs/spec.md): outcome-aware clustering of paths, session-level runs, more trace conventions, and a published validation study.
+The roadmap is in the [design spec](https://github.com/imadk07/antumbra/blob/main/docs/spec.md).
 
 ## Contributing
 

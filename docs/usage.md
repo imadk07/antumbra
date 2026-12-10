@@ -28,6 +28,7 @@ All three take the same inputs and path options.
 | --- | --- |
 | `--prod PATH`, `--evals PATH` | Production and eval-run traces: an OTLP/JSON file, a directory of them, or `-` for stdin (only one of the two). |
 | `--traces PATH --eval-filter KEY=VALUE` | One trace set; runs where any span or resource has that attribute value are evals, the rest are production. |
+| `--group-by trace\|session` | Default `trace`: one trace is one run. `session` joins the traces that share a `session.id` (OpenInference) or `gen_ai.conversation.id` (GenAI) into one run, so a multi-turn conversation counts once; a trace without one stays its own run. The session id is hashed at once and never kept: a session run's id is `session-` and that hash, so `--trace-url` links do not resolve for it. |
 | `--max-file-size MIB` | Default 512. The largest `.json` file read whole; larger files are only read as JSON Lines, which streams. Also caps the length of one JSON Lines line. |
 
 ### Path detail
@@ -37,6 +38,7 @@ All three take the same inputs and path options.
 | `--ngram N` | Default `2`. Paths are compared as bags of tool-name n-grams. `1` groups runs by which tools ran (and how often); `2` also distinguishes order and retries. |
 | `--outcomes` | Mark failed steps, so `search (error) > search` (a retry after a failure) is a different family from `search > search` (two calls that both worked). |
 | `--collapse-repeats` | Merge consecutive identical steps, so `search > search` counts as `search`. On its own it also merges a failed call with its retry, which can hide failure paths; use it with `--outcomes`. |
+| `--max-edits N` | Default `0`. Merge families whose paths differ by at most `N` inserted or deleted steps (a different tool in the same place counts as two), so near-identical paths stop splitting the long tail. Families are taken largest first; each joins the largest group whose leading path is within `N` edits, or leads a new group. Only leaders are compared, so near matches cannot chain. |
 | `--ignore-tool GLOB` | Leave out matching tools, e.g. `debug_*`. Repeatable. |
 | `--rename-tool GLOB=NAME` | Rename matching tools, e.g. `search_v*=search`. Repeatable; the first matching rule wins. |
 | `--min-share SHARE` | Default `0.01`. Common paths are families with 2+ runs and at least this share of traffic (`analyze` and `check`). |
@@ -61,7 +63,7 @@ Path detail can move the coverage number a lot. Try the report with and without 
 | `--baseline FILE --max-drop SHARE` | Coverage fell more than `SHARE` (default 0.02) since a result saved with `--save`. |
 | `--baseline FILE --max-new-gap SHARE` | A family that was not a gap in the baseline now is, and holds more than `SHARE` of traffic. |
 
-Give at least one of `--min-coverage`, `--min-common-coverage` or `--baseline`. Coverage is compared as a point estimate; the confidence interval is in the report, so a reviewer can judge whether a small change is noise. A baseline must use the same `--ngram`, `--outcomes`, `--collapse-repeats`, `--ignore-tool` and `--rename-tool` settings, so families can be matched; `check` refuses one that does not.
+Give at least one of `--min-coverage`, `--min-common-coverage` or `--baseline`. Coverage is compared as a point estimate; the confidence interval is in the report, so a reviewer can judge whether a small change is noise. A baseline must use the same `--group-by`, `--ngram`, `--outcomes`, `--collapse-repeats`, `--max-edits`, `--ignore-tool` and `--rename-tool` settings, so families can be matched; `check` refuses one that does not.
 
 ## Reading the report
 
@@ -78,7 +80,7 @@ Biggest gaps (share of production traffic, 0 eval cases):
 
 - **Trajectory coverage**: the share of production runs whose path family has at least one eval run, with a Wilson score 95% interval.
 - **Common paths coverage**: the same, counting only families with 2+ runs and `--min-share` of traffic. Real agents produce a long tail of one-off paths that pulls the overall number down; this line shows how well the frequent behaviour is tested.
-- **Not yet seen**: the Good-Turing estimate of behaviour the sample has not shown at all, i.e. the share of runs whose path appeared exactly once. It is an estimate, not a measurement, and is unvalidated.
+- **Not yet seen**: the Good-Turing estimate of behaviour the sample has not shown at all, i.e. the share of runs whose path appeared exactly once. It is an estimate, not a measurement. In the [validation study](validation.md) it matched held-out data on average, but a single sample of 75 runs was typically about 6 points off.
 - **Biggest gaps**: uncovered families, largest first, with how many of their runs had an error span and example run ids (trace ids) to open in your tracing tool.
 - **Eval-only families**: eval paths that no production run takes, listed when present.
 
@@ -117,8 +119,10 @@ The action runs `check` (or `analyze` when no gate is set), writes the Markdown 
 | `baseline` | | An earlier `result-file` to compare against. |
 | `max-drop` | `0.02` | With `baseline`, the largest allowed fall in coverage. |
 | `max-new-gap` | | With `baseline`, fail on a new gap above this share. |
+| `group-by` | `trace` | `session` to count a multi-turn conversation as one run. |
 | `ngram` | `2` | Path detail level. |
 | `outcomes`, `collapse-repeats` | `false` | Set to `"true"` to enable. |
+| `max-edits` | `0` | Merge families within this many steps of each other. |
 | `top` | `10` | Number of gaps listed. |
 | `trace-url` | | Link template containing `{run_id}`. |
 
@@ -141,11 +145,19 @@ print(render_summary(result))
 print(run_check(result, min_coverage=0.6).passed)
 ```
 
-Exported: `read_runs`, `split_runs`, `compute_coverage`, `run_check`, `render_summary`, `render_markdown`, and the `CoverageResult`, `CommonCoverage`, `Gap`, `EvalOnlyFamily`, `CheckOutcome`, `Run`, `Step` and `ToolNames` models. The package is typed (`py.typed`), and `python -m antumbra` works like the `antumbra` command. The JSON result has a `schema_version` field, which changes when the format does, and stable `family_id`s, so results can be diffed across runs.
+To check whether failures concentrate where your evals are missing, join each run's family and coverage with your own per-run labels:
+
+```python
+from antumbra import run_families
+
+covered = {r.run_id: r.covered for r in run_families(prod_runs, eval_runs, outcomes=True)}
+```
+
+Exported: `read_runs`, `split_runs`, `compute_coverage`, `run_families`, `run_check`, `render_summary`, `render_markdown`, and the `CoverageResult`, `CommonCoverage`, `RunFamily`, `Gap`, `EvalOnlyFamily`, `CheckOutcome`, `Run`, `Step` and `ToolNames` models. The package is typed (`py.typed`), and `python -m antumbra` works like the `antumbra` command. The JSON result has a `schema_version` field, which changes when the format does, and stable `family_id`s, so results can be diffed across runs.
 
 ## Getting traces in
 
-Antumbra reads OTLP/JSON: a file, a directory of `.json`, `.jsonl`, `.json.gz` or `.jsonl.gz` files, or `-` for stdin. Tool calls are recognised by the [OpenInference](https://github.com/Arize-ai/openinference) convention (`openinference.span.kind` = `TOOL` or `RETRIEVER`) and the [OpenTelemetry GenAI](https://opentelemetry.io/docs/specs/semconv/gen-ai/) convention (`gen_ai.operation.name` = `execute_tool`). Spans are grouped into runs by trace id.
+Antumbra reads OTLP/JSON: a file, a directory of `.json`, `.jsonl`, `.json.gz` or `.jsonl.gz` files, or `-` for stdin. Tool calls are recognised by the [OpenInference](https://github.com/Arize-ai/openinference) convention (`openinference.span.kind` = `TOOL` or `RETRIEVER`) the [OpenTelemetry GenAI](https://opentelemetry.io/docs/specs/semconv/gen-ai/) convention (`gen_ai.operation.name` = `execute_tool`), and the [Traceloop/OpenLLMetry](https://github.com/traceloop/openllmetry) convention (`traceloop.span.kind` = `tool`; the tool name is `traceloop.entity.name`, or the span name without its `.tool` suffix). Spans are grouped into runs by trace id, or by session with `--group-by session`.
 
 **Production and eval traces in separate places:** `--prod DIR --evals DIR`.
 

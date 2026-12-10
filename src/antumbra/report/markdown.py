@@ -23,8 +23,7 @@ def render_markdown(result: CoverageResult) -> str:
     lines = [
         "## Antumbra trajectory coverage",
         "",
-        f"**{result.coverage:.0%}** of production runs fall in path families the evals cover "
-        f"({result.ci_level:.0%} CI {result.ci_low:.0%} to {result.ci_high:.0%}).",
+        _headline(result),
         "",
         *_tail_lines(result),
         "| Production runs | Eval runs | Path families | Covered families |",
@@ -58,8 +57,19 @@ def render_markdown(result: CoverageResult) -> str:
     return "\n".join(lines)
 
 
+def _headline(result: CoverageResult) -> str:
+    if not result.measured:
+        return "**Coverage not measured:** no tool calls were recognised in production traces."
+    return (
+        f"**{result.coverage:.0%}** of production runs fall in path families the evals cover "
+        f"({result.ci_level:.0%} CI {result.ci_low:.0%} to {result.ci_high:.0%})."
+    )
+
+
 def _tail_lines(result: CoverageResult) -> list[str]:
     lines: list[str] = []
+    if not result.measured:
+        return lines
     if (c := result.common) is not None:
         lines.append(
             f"- Common paths ({c.runs:,} runs in {c.families:,} families with 2+ runs and "
