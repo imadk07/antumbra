@@ -47,6 +47,9 @@ inputs:
   collapse-repeats:
     description: Set to "true" to merge consecutive identical steps in paths.
     default: "false"
+  max-edits:
+    description: Merge path families whose paths differ by at most this many steps.
+    default: "0"
   top:
     description: Number of gaps to list.
     default: "10"
@@ -94,6 +97,7 @@ runs:
         IN_NGRAM: ${{ inputs.ngram }}
         IN_OUTCOMES: ${{ inputs.outcomes }}
         IN_COLLAPSE_REPEATS: ${{ inputs.collapse-repeats }}
+        IN_MAX_EDITS: ${{ inputs.max-edits }}
         IN_TOP: ${{ inputs.top }}
         IN_TRACE_URL: ${{ inputs.trace-url }}
       run: |
@@ -115,7 +119,7 @@ runs:
           args=(analyze)
         fi
         args+=(--format markdown --save "$result" --ngram "$IN_NGRAM" --top "$IN_TOP")
-        args+=(--min-share "$IN_MIN_SHARE" --group-by "$IN_GROUP_BY")
+        args+=(--min-share "$IN_MIN_SHARE" --group-by "$IN_GROUP_BY" --max-edits "$IN_MAX_EDITS")
         [ -z "$IN_PROD" ] || args+=(--prod "$IN_PROD")
         [ -z "$IN_EVALS" ] || args+=(--evals "$IN_EVALS")
         [ -z "$IN_TRACES" ] || args+=(--traces "$IN_TRACES")

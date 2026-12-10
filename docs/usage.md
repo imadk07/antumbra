@@ -38,6 +38,7 @@ All three take the same inputs and path options.
 | `--ngram N` | Default `2`. Paths are compared as bags of tool-name n-grams. `1` groups runs by which tools ran (and how often); `2` also distinguishes order and retries. |
 | `--outcomes` | Mark failed steps, so `search (error) > search` (a retry after a failure) is a different family from `search > search` (two calls that both worked). |
 | `--collapse-repeats` | Merge consecutive identical steps, so `search > search` counts as `search`. On its own it also merges a failed call with its retry, which can hide failure paths; use it with `--outcomes`. |
+| `--max-edits N` | Default `0`. Merge families whose paths differ by at most `N` inserted or deleted steps (a different tool in the same place counts as two), so near-identical paths stop splitting the long tail. Families are taken largest first; each joins the largest group whose leading path is within `N` edits, or leads a new group. Only leaders are compared, so near matches cannot chain. |
 | `--ignore-tool GLOB` | Leave out matching tools, e.g. `debug_*`. Repeatable. |
 | `--rename-tool GLOB=NAME` | Rename matching tools, e.g. `search_v*=search`. Repeatable; the first matching rule wins. |
 | `--min-share SHARE` | Default `0.01`. Common paths are families with 2+ runs and at least this share of traffic (`analyze` and `check`). |
@@ -62,7 +63,7 @@ Path detail can move the coverage number a lot. Try the report with and without 
 | `--baseline FILE --max-drop SHARE` | Coverage fell more than `SHARE` (default 0.02) since a result saved with `--save`. |
 | `--baseline FILE --max-new-gap SHARE` | A family that was not a gap in the baseline now is, and holds more than `SHARE` of traffic. |
 
-Give at least one of `--min-coverage`, `--min-common-coverage` or `--baseline`. Coverage is compared as a point estimate; the confidence interval is in the report, so a reviewer can judge whether a small change is noise. A baseline must use the same `--group-by`, `--ngram`, `--outcomes`, `--collapse-repeats`, `--ignore-tool` and `--rename-tool` settings, so families can be matched; `check` refuses one that does not.
+Give at least one of `--min-coverage`, `--min-common-coverage` or `--baseline`. Coverage is compared as a point estimate; the confidence interval is in the report, so a reviewer can judge whether a small change is noise. A baseline must use the same `--group-by`, `--ngram`, `--outcomes`, `--collapse-repeats`, `--max-edits`, `--ignore-tool` and `--rename-tool` settings, so families can be matched; `check` refuses one that does not.
 
 ## Reading the report
 
@@ -121,6 +122,7 @@ The action runs `check` (or `analyze` when no gate is set), writes the Markdown 
 | `group-by` | `trace` | `session` to count a multi-turn conversation as one run. |
 | `ngram` | `2` | Path detail level. |
 | `outcomes`, `collapse-repeats` | `false` | Set to `"true"` to enable. |
+| `max-edits` | `0` | Merge families within this many steps of each other. |
 | `top` | `10` | Number of gaps listed. |
 | `trace-url` | | Link template containing `{run_id}`. |
 

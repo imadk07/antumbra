@@ -124,3 +124,21 @@ def test_ignoring_every_tool_says_so_instead_of_blaming_the_conventions() -> Non
     )
 
     assert result.warnings[0].startswith("--ignore-tool removed every production tool")
+
+
+def test_max_edits_merges_near_paths_into_the_largest_family_without_chaining() -> None:
+    prod = (
+        [make_run(f"a{i}", ["a", "b"]) for i in range(5)]
+        + [make_run(f"b{i}", ["a", "b", "b"]) for i in range(2)]
+        + [make_run("c0", ["a", "b", "b", "b"])]  # 2 edits from a > b: its own family
+    )
+    evals = [make_run("e0", ["a", "b", "b"]), make_run("e1", ["x", "y", "z"])]
+
+    exact = compute_coverage(prod, evals)
+    near = compute_coverage(prod, evals, max_edits=1)
+
+    assert (exact.families, exact.coverage) == (3, 2 / 8)
+    assert (near.families, near.coverage) == (2, 7 / 8)
+    assert [g.path for g in near.gaps] == ["a > b > b > b"]
+    assert [f.path for f in near.eval_only] == ["x > y > z"]
+    assert near.method == "tool-ngram-bag(n=2, max-edits=1)"

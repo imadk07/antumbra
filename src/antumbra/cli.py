@@ -94,6 +94,14 @@ CollapseRepeats = Annotated[
     bool,
     typer.Option(help="Merge consecutive identical steps, so 'search > search' is 'search'."),
 ]
+MaxEdits = Annotated[
+    int,
+    typer.Option(
+        min=0,
+        help="Merge path families whose paths differ by at most this many inserted or deleted "
+        "steps (a swapped tool counts as two). 0, the default, keeps exact families.",
+    ),
+]
 MinShare = Annotated[
     float,
     typer.Option(
@@ -227,6 +235,7 @@ def _analyze(
     outcomes: bool,
     collapse_repeats: bool,
     min_share: float = DEFAULT_MIN_SHARE,
+    max_edits: int = 0,
 ) -> CoverageResult:
     warnings: list[str] = []
     template = check_template(trace_url) if trace_url is not None else None
@@ -245,6 +254,7 @@ def _analyze(
         outcomes=outcomes,
         collapse_repeats=collapse_repeats,
         min_share=min_share,
+        max_edits=max_edits,
     )
     if template is not None:
         result = with_trace_urls(result, template)
@@ -286,6 +296,7 @@ def analyze(
     ngram: Ngram = 2,
     outcomes: Outcomes = False,
     collapse_repeats: CollapseRepeats = False,
+    max_edits: MaxEdits = 0,
     min_share: MinShare = DEFAULT_MIN_SHARE,
     top: Top = 10,
     output_format: FormatOpt = Format.text,
@@ -307,6 +318,7 @@ def analyze(
             tool_names=_tool_names(ignore_tool, rename_tool),
             outcomes=outcomes,
             collapse_repeats=collapse_repeats,
+            max_edits=max_edits,
             min_share=min_share,
         )
     )
@@ -359,6 +371,7 @@ def check(
     ngram: Ngram = 2,
     outcomes: Outcomes = False,
     collapse_repeats: CollapseRepeats = False,
+    max_edits: MaxEdits = 0,
     min_share: MinShare = DEFAULT_MIN_SHARE,
     top: Top = 10,
     output_format: FormatOpt = Format.text,
@@ -384,6 +397,7 @@ def check(
             tool_names=_tool_names(ignore_tool, rename_tool),
             outcomes=outcomes,
             collapse_repeats=collapse_repeats,
+            max_edits=max_edits,
             min_share=min_share,
         )
     )
@@ -426,6 +440,7 @@ def suggest(
     ngram: Ngram = 2,
     outcomes: Outcomes = False,
     collapse_repeats: CollapseRepeats = False,
+    max_edits: MaxEdits = 0,
     top: Top = 10,
     output_format: Annotated[
         Format, typer.Option("--format", help="markdown (also for text) or json.")
@@ -447,6 +462,7 @@ def suggest(
             tool_names=_tool_names(ignore_tool, rename_tool),
             outcomes=outcomes,
             collapse_repeats=collapse_repeats,
+            max_edits=max_edits,
         )
     )
     _warn(result)

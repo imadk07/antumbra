@@ -82,7 +82,7 @@ antumbra check --prod examples/demo/prod --evals examples/demo/evals --min-cover
 
 1. **Read.** Spans are grouped into runs by trace id. Only structure is kept: span ids, kinds, names, times and status.
 2. **Path.** Each run becomes its ordered tool calls, e.g. `lookup_order > lookup_order > ask_user`. With `--outcomes`, failed steps are marked: `lookup_order (error) > lookup_order`.
-3. **Family.** Paths with the same bag of tool-name n-grams form one family, with a stable `family_id`.
+3. **Family.** Paths with the same bag of tool-name n-grams form one family, with a stable `family_id`. With `--max-edits N`, families whose paths differ by at most `N` steps are merged.
 4. **Coverage.** The share of production runs whose family has at least one eval run. A family that production uses and no eval reaches is a gap.
 
 ## Use it in CI
@@ -128,7 +128,7 @@ Antumbra is pre-alpha and the metric is unvalidated. Known limits today:
 - A run is one trace, or one session with `--group-by session`. Parallel tool calls are ordered by start time, and sub-agent calls are flattened.
 - Coverage is necessary, not sufficient: an eval that takes the right path but checks nothing still counts as covering it.
 
-The roadmap is in the [design spec](https://github.com/imadk07/antumbra/blob/main/docs/spec.md): outcome-aware clustering of paths, more trace conventions, and a published validation study.
+The roadmap is in the [design spec](https://github.com/imadk07/antumbra/blob/main/docs/spec.md).
 
 ## Contributing
 
