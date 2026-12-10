@@ -40,7 +40,7 @@ dev = [
 ]
 
 [build-system]
-requires = ["hatchling>=1.26,<2"]
+requires = ["hatchling==1.33.0"] # exact: build deps are not in uv.lock
 build-backend = "hatchling.build"
 
 [tool.hatch.version]
