@@ -80,6 +80,12 @@ So, on this agent:
 
 Coverage still did its stated job. It showed which production paths no eval runs (58% of v1's traffic), and `suggest` listed them. It is not evidence that the evals check the right things.
 
+### What changed in Antumbra because of this
+
+Two report sections now look past "covered or not": **covered but failing in production**, which needs the per-run outcomes you already record (`--outcome` or `--labels`), and **thinly covered**, which flags busy paths covered by fewer than three eval runs. On v1 with the study's labels, the first flags `track_shipment` (10 of 12 labelled runs failed, 95% CI 55 to 95%, against a 9% average), and the second lists it with the other one-case paths.
+
+This is in-sample: both features were designed after seeing this failure, so this run shows they work as intended, not that they predict failures. A second study, on a different agent, is the test.
+
 ## The "not yet seen" estimate held up
 
 The report's Good-Turing estimate predicts what share of future runs will fall in families the sample hasn't shown yet. To test it, each version's 150 runs were split in half 200 times at random. Each time, the estimate from one half was compared with the share of the other half that fell in families the first half never showed.

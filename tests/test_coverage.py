@@ -2,6 +2,7 @@ import pytest
 from helpers import make_run
 
 from antumbra.coverage import compute_coverage, run_families
+from antumbra.model import Run
 from antumbra.paths import ToolNames
 
 
@@ -164,3 +165,29 @@ def test_gap_stability_separates_a_real_gap_from_one_off_noise() -> None:
     assert all(g.stability is not None and g.stability < 0.5 for g in one_offs)
     # Same input, same answer: the resampling is seeded.
     assert compute_coverage(prod, [], top=3).gaps == result.gaps
+
+
+def test_covered_paths_that_fail_in_production_and_thin_coverage_are_flagged() -> None:
+    def runs(prefix: str, tools: list[str], n: int, failures: int) -> list[Run]:
+        return [
+            make_run(f"{prefix}{i}", tools).model_copy(update={"failed": i < failures})
+            for i in range(n)
+        ]
+
+    prod = (
+        runs("track", ["track"], 10, 6)  # covered by one eval, fails 6 of 10
+        + runs("lookup", ["lookup"], 30, 1)  # covered by three evals, fails at about average
+        + runs("refund", ["refund"], 10, 1)  # uncovered
+    )
+    evals = [make_run("e0", ["track"])] + [make_run(f"e{i}", ["lookup"]) for i in range(1, 4)]
+
+    result = compute_coverage(prod, evals)
+
+    assert (result.labelled_runs, result.failed_runs) == (50, 8)
+    (failing,) = result.covered_failing
+    assert (failing.path, failing.failed_runs, failing.labelled_runs) == ("track", 6, 10)
+    assert failing.failure_ci_low is not None and failing.failure_ci_low > 8 / 50
+    assert failing.example_run_ids == ["track0", "track1", "track2"]  # failed runs first
+    # Thin: 5%+ of traffic and fewer than 3 eval runs. lookup has three, so it is not thin.
+    assert [f.path for f in result.thin] == ["track"]
+    assert [(g.path, g.failed_runs) for g in result.gaps] == [("refund", 1)]

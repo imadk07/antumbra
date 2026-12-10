@@ -149,7 +149,28 @@ def test_suggest_lists_gaps_as_tool_sequences_without_trace_text() -> None:
     )
 
     assert result.exit_code == 0, result.output
-    (case,) = json.loads(result.stdout)
+    (case,) = [c for c in json.loads(result.stdout) if c["kind"] == "uncovered"]
     assert case["tools"] == ["lookup_order", "lookup_order", "ask_user"]
     assert case["prod_runs"] == 27
     assert "SECRET_USER_TEXT" not in result.output
+
+
+def test_labels_file_sets_outcomes_and_warns_about_unknown_run_ids(tmp_path: Path) -> None:
+    labels = tmp_path / "labels.jsonl"
+    labels.write_text(
+        '{"run_id": "prod-00004", "failed": true}\n'
+        '{"run_id": "prod-00005", "failed": false}\n'
+        '{"run_id": "no-such-run", "failed": true}\n'
+    )
+
+    result = analyze("--labels", str(labels), "--format", "json")
+
+    assert result.exit_code == 0, result.output
+    parsed = CoverageResult.model_validate_json(result.stdout)
+    assert (parsed.labelled_runs, parsed.failed_runs) == (2, 1)
+    assert "warning: 1 label name no production run" in result.stderr
+    bad = tmp_path / "bad.jsonl"
+    bad.write_text('{"run_id": "prod-00004", "failed": "SECRET_USER_TEXT"}\n')
+    refused = analyze("--labels", str(bad))
+    assert refused.exit_code == 2 and "bad.jsonl:1" in refused.stderr
+    assert "SECRET_USER_TEXT" not in refused.output

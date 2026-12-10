@@ -30,6 +30,8 @@ MAX_EXAMPLES = 3
 STABILITY_RESAMPLES = 200
 STABLE = 0.8  # a gap in the top list in at least this share of resamples is stable
 SETTINGS_RANGE_WARN = 0.15  # warn when other path settings move coverage more than this
+DEFAULT_THIN_SHARE = 0.05  # covered families with this share of traffic or more...
+DEFAULT_MIN_CASES = 3  # ...and fewer eval runs than this are thinly covered
 DEFAULT_MIN_SHARE = 0.01
 SCHEMA_VERSION = 1
 Z_95 = 1.959963984540054  # two-sided 95% normal quantile
@@ -51,8 +53,28 @@ class Gap(BaseModel):
     share: float
     runs_with_errors: int = 0
     failing_tools: list[str] = []
+    labelled_runs: int = 0
+    failed_runs: int = 0
     stability: float | None = None
     example_run_ids: list[str]
+    example_urls: list[str] = []
+
+
+class CoveredFamily(BaseModel):
+    """A covered production family that needs more attention: thin, or failing in production."""
+
+    family_id: str
+    path: str
+    tools: list[str] = []
+    prod_runs: int
+    share: float
+    eval_runs: int
+    labelled_runs: int = 0
+    failed_runs: int = 0
+    failure_rate: float | None = None
+    failure_ci_low: float | None = None
+    failure_ci_high: float | None = None
+    example_run_ids: list[str] = []
     example_urls: list[str] = []
 
 
@@ -113,6 +135,12 @@ class CoverageResult(BaseModel):
     common: CommonCoverage | None = None
     unseen_estimate: float | None = None
     settings_range: SettingsRange | None = None
+    labelled_runs: int = 0
+    failed_runs: int = 0
+    thin_share: float = DEFAULT_THIN_SHARE
+    min_cases: int = DEFAULT_MIN_CASES
+    thin: list[CoveredFamily] = []
+    covered_failing: list[CoveredFamily] = []
     gaps: list[Gap]
     uncovered_family_ids: list[str] = []
     eval_only: list[EvalOnlyFamily] = []
@@ -131,9 +159,14 @@ class _Family:
     paths: Counter[AbstractPath] = field(default_factory=Counter[AbstractPath])
     runs_with_errors: int = 0
     failing_tools: Counter[str] = field(default_factory=Counter[str])
+    labelled: int = 0
+    failed_run_ids: list[str] = field(default_factory=list[str])
 
     def add(self, run: Run, path: AbstractPath, names: ToolNames | None = None) -> None:
         self.run_ids.append(run.run_id)
+        self.labelled += run.failed is not None
+        if run.failed:
+            self.failed_run_ids.append(run.run_id)
         self.paths[path] += 1
         self.runs_with_errors += any(s.status == "error" for s in run.steps)
         failed = {
@@ -148,6 +181,8 @@ class _Family:
         self.paths.update(other.paths)
         self.runs_with_errors += other.runs_with_errors
         self.failing_tools.update(other.failing_tools)
+        self.labelled += other.labelled
+        self.failed_run_ids.extend(other.failed_run_ids)
 
     def most_failing_tools(self) -> list[str]:
         """Tools with an error span, by the number of runs they failed in."""
@@ -398,6 +433,56 @@ def _gap_stability(counts: list[int], top: int) -> list[float]:
     return [k / STABILITY_RESAMPLES for k in kept]
 
 
+def _attention(
+    families: dict[FamilyKey, _Family],
+    eval_families: dict[FamilyKey, _Family],
+    ngram_n: int,
+    n: int,
+    labelled: int,
+    failed: int,
+    thin_share: float,
+    min_cases: int,
+) -> tuple[list[CoveredFamily], list[CoveredFamily]]:
+    """(thinly covered families, covered families failing more than average), largest first."""
+    base_rate = failed / labelled if labelled else 0.0
+    thin: list[CoveredFamily] = []
+    failing: list[CoveredFamily] = []
+    for key, family in families.items():
+        if key not in eval_families:
+            continue
+        runs, cases = len(family.run_ids), len(eval_families[key].run_ids)
+        item = CoveredFamily(
+            family_id=family_id(key, ngram_n),
+            path=format_path(family.representative()),
+            tools=list(family.representative()),
+            prod_runs=runs,
+            share=runs / n,
+            eval_runs=cases,
+            labelled_runs=family.labelled,
+            failed_runs=len(family.failed_run_ids),
+            example_run_ids=family.run_ids[:MAX_EXAMPLES],
+        )
+        if runs / n >= thin_share - 1e-9 and cases < min_cases:
+            thin.append(item)
+        if family.labelled and family.failed_run_ids:
+            low, high = wilson_interval(len(family.failed_run_ids), family.labelled)
+            if low > base_rate:
+                failing.append(
+                    item.model_copy(
+                        update={
+                            "failure_rate": len(family.failed_run_ids) / family.labelled,
+                            "failure_ci_low": low,
+                            "failure_ci_high": high,
+                            # Failed runs are the ones worth reading first.
+                            "example_run_ids": family.failed_run_ids[:MAX_EXAMPLES],
+                        }
+                    )
+                )
+    thin.sort(key=lambda f: (-f.prod_runs, f.path))
+    failing.sort(key=lambda f: (-f.failed_runs, f.path))
+    return thin, failing
+
+
 def compute_coverage(
     prod: Sequence[Run],
     evals: Sequence[Run],
@@ -411,6 +496,8 @@ def compute_coverage(
     max_edits: int = 0,
     settings_range: bool = True,
     list_all_gaps: bool = False,
+    thin_share: float = DEFAULT_THIN_SHARE,
+    min_cases: int = DEFAULT_MIN_CASES,
 ) -> CoverageResult:
     """Coverage of ``prod`` by ``evals``.
 
@@ -425,6 +512,12 @@ def compute_coverage(
     Each listed gap has a ``stability``: the share of resamples of production in
     which it stays in the top ``top`` gaps. ``list_all_gaps`` lists every gap
     instead of the top ``top``, as ``check`` needs.
+
+    Two lists look past "covered or not". ``thin``: covered families with at
+    least ``thin_share`` of traffic and fewer than ``min_cases`` eval runs, where
+    one eval case may not try the inputs that matter. ``covered_failing``: when
+    production runs carry outcomes (``Run.failed``), covered families whose
+    failure rate is above the overall rate even at the low end of its 95% CI.
     """
     if not prod:
         raise ValueError("no production runs")
@@ -499,12 +592,19 @@ def compute_coverage(
                 share=len(family.run_ids) / n,
                 runs_with_errors=family.runs_with_errors,
                 failing_tools=family.most_failing_tools(),
+                labelled_runs=family.labelled,
+                failed_runs=len(family.failed_run_ids),
                 example_run_ids=family.run_ids[:MAX_EXAMPLES],
             )
             for key, family in families.items()
             if key not in eval_keys
         ),
         key=lambda g: (-g.prod_runs, g.path),
+    )
+    labelled = sum(f.labelled for f in families.values())
+    failed = sum(len(f.failed_run_ids) for f in families.values())
+    thin, failing = _attention(
+        families, eval_families, ngram_n, n, labelled, failed, thin_share, min_cases
     )
     stability = _gap_stability([g.prod_runs for g in gaps], top)
     gaps = [g.model_copy(update={"stability": st}) for g, st in zip(gaps, stability, strict=True)]
@@ -526,6 +626,12 @@ def compute_coverage(
         common=common,
         unseen_estimate=singletons / n,
         settings_range=spread,
+        labelled_runs=labelled,
+        failed_runs=failed,
+        thin_share=thin_share,
+        min_cases=min_cases,
+        thin=thin,
+        covered_failing=failing,
         gaps=gaps if list_all_gaps else gaps[:top],
         uncovered_family_ids=sorted(g.family_id for g in gaps),
         eval_only=sorted(

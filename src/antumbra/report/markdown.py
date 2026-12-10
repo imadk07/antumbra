@@ -7,7 +7,7 @@ an image, HTML or a table cell to the rendered page.
 import re
 
 from antumbra.check import CheckOutcome
-from antumbra.coverage import STABLE, CoverageResult, Gap
+from antumbra.coverage import STABLE, CoverageResult, CoveredFamily, Gap
 
 _PUNCTUATION = re.compile(r"([!-/:-@\[-`{-~])")
 MAX_EVAL_ONLY = 10
@@ -43,6 +43,7 @@ def render_markdown(result: CoverageResult) -> str:
         lines.append("")
     else:
         lines += ["No uncovered path families.", ""]
+    lines += _attention_sections(result)
     if result.eval_only:
         lines += [f"**Eval-only families** (no production runs): {len(result.eval_only):,}", ""]
         lines += [f"- {escape(f.path)}" for f in result.eval_only[:MAX_EVAL_ONLY]]
@@ -81,6 +82,11 @@ def _tail_lines(result: CoverageResult) -> list[str]:
             f"- Not yet seen: an estimated {result.unseen_estimate:.0%} of production runs "
             "follow paths this sample has not shown (Good-Turing)."
         )
+    if result.labelled_runs:
+        lines.append(
+            f"- Production outcomes: {result.failed_runs:,} of {result.labelled_runs:,} "
+            f"labelled runs failed ({result.failed_runs / result.labelled_runs:.0%})."
+        )
     if (r := result.settings_range) is not None and (mover := r.biggest(result.coverage)):
         lines.append(
             f"- Across path settings: {r.low:.0%} to {r.high:.0%} "
@@ -116,3 +122,53 @@ def _gap_row(i: int, gap: Gap) -> str:
         f"| {i} | {gap.share:.0%} | {escape(gap.path)} | {gap.prod_runs:,} "
         f"| {gap.runs_with_errors:,} | {_stability(gap)} | {examples} |"
     )
+
+
+def _links(item: CoveredFamily) -> str:
+    ids = item.example_run_ids[:MD_EXAMPLES]
+    if item.example_urls:
+        return ", ".join(
+            f"[{escape(r)}](<{url}>)" for r, url in zip(ids, item.example_urls, strict=False)
+        )
+    return ", ".join(escape(r) for r in ids)
+
+
+def _attention_sections(result: CoverageResult) -> list[str]:
+    lines: list[str] = []
+    if result.covered_failing:
+        lines += [
+            "### Covered but failing in production",
+            "",
+            "Families an eval covers whose production failure rate is above average, even at "
+            "the low end of its 95% CI. The evals take this path but may not try the inputs "
+            "that fail.",
+            "",
+            "| # | Share | Path | Failed / labelled | Failure rate (95% CI) | Eval runs "
+            "| Failed runs |",
+            "| ---: | ---: | --- | ---: | --- | ---: | --- |",
+        ]
+        for i, f in enumerate(result.covered_failing, start=1):
+            low, high = f.failure_ci_low or 0.0, f.failure_ci_high or 0.0
+            lines.append(
+                f"| {i} | {f.share:.0%} | {escape(f.path)} | {f.failed_runs:,} / "
+                f"{f.labelled_runs:,} | {f.failure_rate or 0.0:.0%} ({low:.0%} to {high:.0%}) "
+                f"| {f.eval_runs:,} | {_links(f)} |"
+            )
+        lines.append("")
+    if result.thin:
+        lines += [
+            "### Thinly covered",
+            "",
+            f"Covered families with {result.thin_share:.0%}+ of traffic and fewer than "
+            f"{result.min_cases:,} eval runs.",
+            "",
+            "| # | Share | Path | Runs | Eval runs | Examples |",
+            "| ---: | ---: | --- | ---: | ---: | --- |",
+        ]
+        lines += [
+            f"| {i} | {f.share:.0%} | {escape(f.path)} | {f.prod_runs:,} | {f.eval_runs:,} "
+            f"| {_links(f)} |"
+            for i, f in enumerate(result.thin, start=1)
+        ]
+        lines.append("")
+    return lines

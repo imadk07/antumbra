@@ -1,9 +1,10 @@
 """Terminal summary (spec §5)."""
 
-from antumbra.coverage import STABLE, CoverageResult, Gap
+from antumbra.coverage import STABLE, CoverageResult, CoveredFamily, Gap
 
 TERMINAL_EXAMPLES = 2
 MAX_EVAL_ONLY = 3
+MAX_ATTENTION = 5
 INDENT = " " * 10
 
 
@@ -21,6 +22,7 @@ def render_summary(result: CoverageResult) -> str:
             lines.extend(_gap_details(gap))
     else:
         lines.append("No uncovered path families.")
+    lines.extend(_attention_lines(result))
     if result.eval_only:
         lines.append(f"Eval-only families (no production runs): {len(result.eval_only):,}")
         lines.extend(f"  {f.path}" for f in result.eval_only[:MAX_EVAL_ONLY])
@@ -30,6 +32,8 @@ def render_summary(result: CoverageResult) -> str:
 
 def _gap_details(gap: Gap) -> list[str]:
     facts = f"{gap.prod_runs:,} runs, {gap.runs_with_errors:,} with an error span."
+    if gap.labelled_runs:
+        facts += f" {gap.failed_runs:,} of {gap.labelled_runs:,} labelled runs failed."
     if gap.stability is not None and gap.stability < STABLE:
         facts += f" Place in this list uncertain: kept in {gap.stability:.0%} of resamples."
     if gap.example_urls:
@@ -64,6 +68,11 @@ def _tail_lines(result: CoverageResult) -> list[str]:
             f"Not yet seen: an estimated {result.unseen_estimate:.0%} of production runs follow "
             "paths this sample has not shown (Good-Turing)"
         )
+    if result.labelled_runs:
+        lines.append(
+            f"Production outcomes: {result.failed_runs:,} of {result.labelled_runs:,} labelled "
+            f"runs failed ({result.failed_runs / result.labelled_runs:.0%})"
+        )
     if (r := result.settings_range) is not None and (mover := r.biggest(result.coverage)):
         lines.append(
             f"Across path settings: {r.low:.0%} to {r.high:.0%} "
@@ -77,3 +86,47 @@ def _with_interval(value: float, ci_low: float, ci_high: float, level: float) ->
     low, high = ci_low * 100, ci_high * 100
     d = 1 if round(low) == round(high) else 0
     return f"{value * 100:.{d}f}% ({level:.0%} CI {low:.{d}f} to {high:.{d}f}%)"
+
+
+def _examples(item: CoveredFamily) -> str:
+    if item.example_urls:
+        return " ".join(item.example_urls[:TERMINAL_EXAMPLES])
+    return ", ".join(item.example_run_ids[:TERMINAL_EXAMPLES])
+
+
+def _cases(n: int) -> str:
+    return f"{n:,} eval run{'s' if n != 1 else ''}"
+
+
+def _attention_lines(result: CoverageResult) -> list[str]:
+    """Covered families that still need work: failing in production, or thinly covered."""
+    lines: list[str] = []
+    if result.covered_failing:
+        rate = result.failed_runs / result.labelled_runs if result.labelled_runs else 0.0
+        lines.append(f"Covered but failing in production (above the {rate:.0%} average):")
+        for i, f in enumerate(result.covered_failing[:MAX_ATTENTION], start=1):
+            low, high = f.failure_ci_low or 0.0, f.failure_ci_high or 0.0
+            lines += [
+                f"  {i}. {f.share:>3.0%}  {f.path}",
+                f"{INDENT}{f.failed_runs:,} of {f.labelled_runs:,} labelled runs failed "
+                f"({f.failure_rate or 0.0:.0%}, 95% CI {low * 100:.0f} to {high:.0%}); "
+                f"{_cases(f.eval_runs)}. Failed runs: {_examples(f)}",
+            ]
+        lines.extend(_more(result.covered_failing))
+    if result.thin:
+        lines.append(
+            f"Thinly covered ({result.thin_share:.0%}+ of traffic, fewer than "
+            f"{_cases(result.min_cases)}):"
+        )
+        for i, f in enumerate(result.thin[:MAX_ATTENTION], start=1):
+            lines += [
+                f"  {i}. {f.share:>3.0%}  {f.path}",
+                f"{INDENT}{f.prod_runs:,} runs, {_cases(f.eval_runs)}.",
+            ]
+        lines.extend(_more(result.thin))
+    return lines
+
+
+def _more(items: list[CoveredFamily]) -> list[str]:
+    extra = len(items) - MAX_ATTENTION
+    return [f"  ... and {extra:,} more (see --format json)"] if extra > 0 else []

@@ -34,3 +34,5 @@ class Run(BaseModel):
     run_id: str
     source: str
     steps: tuple[Step, ...]
+    # Production outcome, from --outcome or --labels: True failed, False passed, None unknown.
+    failed: bool | None = None
