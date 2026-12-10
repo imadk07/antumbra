@@ -20,30 +20,32 @@ def test_analyze_demo_fixtures() -> None:
     result = analyze()
 
     assert result.exit_code == 0, result.output
-    lines = result.output.splitlines()
+    lines = result.stdout.splitlines()
     assert lines[0] == "Production runs: 200    Eval runs: 10"
     assert lines[1] == "Path families found: 8 (5 covered by evals)"
     # 72 of 200 runs fall in the 3 families the evals leave out: 27 + 26 + 19.
     assert lines[2] == "Trajectory coverage: 64% (95% CI 57 to 70%)"
     assert lines[3].startswith("Common paths coverage: 64% (95% CI 57 to 70%), 200 runs")
     assert lines[4].startswith("Not yet seen: an estimated 0% of production runs")
-    assert lines[6:9:2] + lines[10:11] == [
+    assert lines[5] == "Across path settings: 64% to 90% (--max-edits 1 moves it most, to 90%)"
+    assert lines[7:10:2] + lines[11:12] == [
         "  1. 14%  lookup_order > lookup_order > ask_user",
         "  2. 13%  search_kb > search_web > summarise",
         "  3. 10%  search_kb > search_kb > search_web > summarise",
     ]
-    assert lines[7].startswith("          27 runs, 27 with an error span. Examples: prod-")
+    assert lines[8].startswith("          27 runs, 27 with an error span. Examples: prod-")
     assert lines[-1].endswith("Uncovered means unchecked, not broken.")
 
     as_json = analyze("--format", "json")
     assert as_json.exit_code == 0
-    parsed = CoverageResult.model_validate_json(as_json.output)
+    parsed = CoverageResult.model_validate_json(as_json.stdout)
     assert parsed.coverage == 0.64
     assert [g.prod_runs for g in parsed.gaps] == [27, 26, 19]
 
     for output in (result.output, as_json.output):
         assert "SECRET_USER_TEXT" not in output
-    assert result.stderr == ""
+    # A 26-point spread across path settings is worth a warning, on stderr only.
+    assert result.stderr.startswith("warning: Coverage ranges from 64% to 90%")
 
 
 def test_analyze_warns_on_stderr_when_no_tools_recognised(tmp_path: Path) -> None:
@@ -127,7 +129,7 @@ def test_reads_evals_from_stdin() -> None:
     )
 
     assert result.exit_code == 0, result.output
-    assert result.output.splitlines()[0] == "Production runs: 200    Eval runs: 10"
+    assert result.stdout.splitlines()[0] == "Production runs: 200    Eval runs: 10"
 
 
 def test_suggest_lists_gaps_as_tool_sequences_without_trace_text() -> None:
@@ -147,7 +149,7 @@ def test_suggest_lists_gaps_as_tool_sequences_without_trace_text() -> None:
     )
 
     assert result.exit_code == 0, result.output
-    (case,) = json.loads(result.output)
+    (case,) = json.loads(result.stdout)
     assert case["tools"] == ["lookup_order", "lookup_order", "ask_user"]
     assert case["prod_runs"] == 27
     assert "SECRET_USER_TEXT" not in result.output

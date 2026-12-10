@@ -28,7 +28,12 @@ def test_hand_worked_example() -> None:
     assert result.ci_high == pytest.approx(0.8318, abs=1e-4)
     assert result.ci_method == "wilson"
     assert result.method == "tool-ngram-bag(n=2)"
-    assert result.warnings == []
+    # Collapsing repeats or merging near paths folds b into a: 60% becomes 90%, worth a warning.
+    assert result.settings_range is not None
+    assert (result.settings_range.low, result.settings_range.high) == pytest.approx((0.6, 0.9))
+    moved = {v.setting for v in result.settings_range.variants if v.coverage != result.coverage}
+    assert moved == {"--collapse-repeats", "--max-edits 1"}
+    assert len(result.warnings) == 1 and "from 60% to 90%" in result.warnings[0]
     # common families: a (6 runs) and b (3); c is a one-off. Good-Turing: 1 singleton / 10 runs
     assert result.common is not None
     assert (result.common.families, result.common.runs) == (2, 9)

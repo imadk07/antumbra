@@ -43,7 +43,7 @@ All three take the same inputs and path options.
 | `--rename-tool GLOB=NAME` | Rename matching tools, e.g. `search_v*=search`. Repeatable; the first matching rule wins. |
 | `--min-share SHARE` | Default `0.01`. Common paths are families with 2+ runs and at least this share of traffic (`analyze` and `check`). |
 
-Path detail can move the coverage number a lot. Try the report with and without these options before choosing a gate.
+Path detail can move the coverage number a lot. Every report shows how far (the *Across path settings* line), and warns when the spread is over 15 points.
 
 ### Output
 
@@ -73,6 +73,7 @@ Path families found: 8 (5 covered by evals)
 Trajectory coverage: 68% (95% CI 66 to 70%)
 Common paths coverage: 68% (95% CI 66 to 70%), 2,000 runs in 8 families with 2+ runs and 1%+ of traffic
 Not yet seen: an estimated 0% of production runs follow paths this sample has not shown (Good-Turing)
+Across path settings: 64% to 90% (--max-edits 1 moves it most, to 90%)
 Biggest gaps (share of production traffic, 0 eval cases):
   1. 14%  lookup_order > lookup_order > ask_user
           289 runs, 289 with an error span. Examples: prod-00004, prod-00008
@@ -81,6 +82,7 @@ Biggest gaps (share of production traffic, 0 eval cases):
 - **Trajectory coverage**: the share of production runs whose path family has at least one eval run, with a Wilson score 95% interval.
 - **Common paths coverage**: the same, counting only families with 2+ runs and `--min-share` of traffic. Real agents produce a long tail of one-off paths that pulls the overall number down; this line shows how well the frequent behaviour is tested.
 - **Not yet seen**: the Good-Turing estimate of behaviour the sample has not shown at all, i.e. the share of runs whose path appeared exactly once. It is an estimate, not a measurement. In the [validation study](validation.md) it matched held-out data on average, but a single sample of 75 runs was typically about 6 points off.
+- **Across path settings**: coverage recomputed with one path setting changed at a time (`--ngram` 1, 2 and 3, `--outcomes` on or off, `--collapse-repeats` on or off, `--max-edits` 0 or 1), and the change that moves it most. A wide range means the headline number depends on how paths are defined; pick the setting that matches what you mean by "the same behaviour" before gating on it. A spread over 15 points also prints a warning. In JSON: `settings_range`.
 - **Biggest gaps**: uncovered families, largest first, with how many of their runs had an error span and example run ids (trace ids) to open in your tracing tool.
 - **Eval-only families**: eval paths that no production run takes, listed when present.
 

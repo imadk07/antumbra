@@ -81,6 +81,11 @@ def _tail_lines(result: CoverageResult) -> list[str]:
             f"- Not yet seen: an estimated {result.unseen_estimate:.0%} of production runs "
             "follow paths this sample has not shown (Good-Turing)."
         )
+    if (r := result.settings_range) is not None and (mover := r.biggest(result.coverage)):
+        lines.append(
+            f"- Across path settings: {r.low:.0%} to {r.high:.0%} "
+            f"({escape(mover.setting)} moves it most, to {mover.coverage:.0%})."
+        )
     return [*lines, ""] if lines else []
 
 

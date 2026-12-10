@@ -26,6 +26,7 @@ from antumbra.model import Run
 from antumbra.paths import AbstractPath, ToolNames, build_path, format_path
 
 MAX_EXAMPLES = 3
+SETTINGS_RANGE_WARN = 0.15  # warn when other path settings move coverage more than this
 DEFAULT_MIN_SHARE = 0.01
 SCHEMA_VERSION = 1
 Z_95 = 1.959963984540054  # two-sided 95% normal quantile
@@ -70,6 +71,25 @@ class CommonCoverage(BaseModel):
     ci_high: float
 
 
+class SettingVariant(BaseModel):
+    """Coverage with one path setting changed from the one in use."""
+
+    setting: str
+    coverage: float
+
+
+class SettingsRange(BaseModel):
+    """How coverage moves when one path setting at a time is changed."""
+
+    low: float
+    high: float
+    variants: list[SettingVariant]
+
+    def biggest(self, coverage: float) -> SettingVariant | None:
+        """The variant that moves coverage furthest from ``coverage``."""
+        return max(self.variants, key=lambda v: abs(v.coverage - coverage), default=None)
+
+
 class CoverageResult(BaseModel):
     schema_version: int = SCHEMA_VERSION
     prod_runs: int
@@ -88,6 +108,7 @@ class CoverageResult(BaseModel):
     tool_rules: list[str] = []
     common: CommonCoverage | None = None
     unseen_estimate: float | None = None
+    settings_range: SettingsRange | None = None
     gaps: list[Gap]
     uncovered_family_ids: list[str] = []
     eval_only: list[EvalOnlyFamily] = []
@@ -285,6 +306,59 @@ def run_families(
     )
 
 
+def _neighbour_settings(
+    ngram_n: int, outcomes: bool, collapse_repeats: bool, max_edits: int
+) -> list[tuple[str, dict[str, int | bool]]]:
+    """Each other reasonable value of one path setting, with a label naming the change."""
+    current: dict[str, int | bool] = {
+        "ngram_n": ngram_n,
+        "outcomes": outcomes,
+        "collapse_repeats": collapse_repeats,
+        "max_edits": max_edits,
+    }
+    changes: list[tuple[str, dict[str, int | bool]]] = [
+        (f"--ngram {n}", {"ngram_n": n}) for n in (1, 2, 3) if n != ngram_n
+    ]
+    changes.append(
+        ("without --outcomes", {"outcomes": False})
+        if outcomes
+        else ("--outcomes", {"outcomes": True})
+    )
+    changes.append(
+        ("without --collapse-repeats", {"collapse_repeats": False})
+        if collapse_repeats
+        else ("--collapse-repeats", {"collapse_repeats": True})
+    )
+    changes.append(
+        ("--max-edits 0", {"max_edits": 0}) if max_edits else ("--max-edits 1", {"max_edits": 1})
+    )
+    return [(label, current | change) for label, change in changes]
+
+
+def _settings_range(
+    prod: Sequence[Run],
+    evals: Sequence[Run],
+    coverage: float,
+    tool_names: ToolNames | None,
+    current: tuple[int, bool, bool, int],
+) -> SettingsRange:
+    variants: list[SettingVariant] = []
+    for label, opts in _neighbour_settings(*current):
+        groups = _group(
+            prod,
+            evals,
+            ngram_n=int(opts["ngram_n"]),
+            tool_names=tool_names,
+            outcomes=bool(opts["outcomes"]),
+            collapse_repeats=bool(opts["collapse_repeats"]),
+            max_edits=int(opts["max_edits"]),
+        )
+        covered = sum(len(f.run_ids) for k, f in groups.families.items() if k in groups.eval_keys)
+        variants.append(SettingVariant(setting=label, coverage=covered / len(prod)))
+    shares = [coverage, *(v.coverage for v in variants)]
+    return SettingsRange(low=min(shares), high=max(shares), variants=variants)
+
+
 def compute_coverage(
     prod: Sequence[Run],
     evals: Sequence[Run],
@@ -296,6 +370,7 @@ def compute_coverage(
     collapse_repeats: bool = False,
     min_share: float = DEFAULT_MIN_SHARE,
     max_edits: int = 0,
+    settings_range: bool = True,
 ) -> CoverageResult:
     """Coverage of ``prod`` by ``evals``.
 
@@ -305,6 +380,8 @@ def compute_coverage(
     the Good-Turing estimate of the share of production runs whose family has not
     appeared in the sample at all: families seen once, divided by runs.
     ``max_edits`` merges families whose paths differ by at most that many steps.
+    ``settings_range`` also computes coverage with each path setting changed in
+    turn, so the report can say how much the number depends on those settings.
     """
     if not prod:
         raise ValueError("no production runs")
@@ -355,6 +432,19 @@ def compute_coverage(
             ci_high=high,
         )
     singletons = sum(1 for f in families.values() if len(f.run_ids) == 1)
+    coverage = covered_runs / n
+    spread: SettingsRange | None = None
+    if settings_range and prod_has_tools:
+        spread = _settings_range(
+            prod, evals, coverage, tool_names, (ngram_n, outcomes, collapse_repeats, max_edits)
+        )
+        mover = spread.biggest(coverage)
+        if mover is not None and spread.high - spread.low > SETTINGS_RANGE_WARN + 1e-9:
+            warnings.append(
+                f"Coverage ranges from {spread.low:.0%} to {spread.high:.0%} across path "
+                f"settings ({mover.setting} gives {mover.coverage:.0%}), so the number depends "
+                "on how paths are defined. Run antumbra doctor for a recommended setting."
+            )
 
     gaps = sorted(
         (
@@ -379,7 +469,7 @@ def compute_coverage(
         eval_runs=len(evals),
         families=len(families),
         covered_families=sum(1 for key in families if key in eval_keys),
-        coverage=covered_runs / n,
+        coverage=coverage,
         ci_low=ci_low,
         ci_high=ci_high,
         ngram_n=ngram_n,
@@ -390,6 +480,7 @@ def compute_coverage(
         measured=prod_has_tools,
         common=common,
         unseen_estimate=singletons / n,
+        settings_range=spread,
         gaps=gaps[:top],
         uncovered_family_ids=sorted(g.family_id for g in gaps),
         eval_only=sorted(
