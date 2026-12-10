@@ -1,7 +1,7 @@
 from helpers import make_run
 
 from antumbra.families import ngram_key
-from antumbra.paths import build_path, format_path
+from antumbra.paths import ToolNames, build_path, format_path
 
 
 def test_build_path_keeps_retries_and_skips_llm() -> None:
@@ -26,3 +26,12 @@ def test_empty_path() -> None:
     assert format_path(()) == "(no tools)"
     assert ngram_key(()) == ngram_key(())
     assert ngram_key(()) != ngram_key(("a",))
+
+
+def test_tool_names_ignore_and_rename_by_glob_first_rule_wins() -> None:
+    run = make_run("r1", ["debug_dump", "search_v2", "search_v3", "ask_user"])
+    names = ToolNames(
+        ignore=("debug_*",), rename=(("search_v*", "search"), ("search_v2", "unused"))
+    )
+
+    assert build_path(run, names) == ("search", "search", "ask_user")

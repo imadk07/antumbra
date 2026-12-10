@@ -1,5 +1,6 @@
 """Command line interface."""
 
+import json
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -14,6 +15,7 @@ from antumbra import __version__
 from antumbra.check import CheckOutcome, run_check
 from antumbra.coverage import CoverageResult, compute_coverage
 from antumbra.model import Run
+from antumbra.paths import ToolNames
 from antumbra.readers.otlp import (
     DEFAULT_MAX_FILE_BYTES,
     STDIN,
@@ -23,6 +25,7 @@ from antumbra.readers.otlp import (
 )
 from antumbra.report.links import check_template, with_trace_urls
 from antumbra.report.markdown import render_check_markdown, render_markdown
+from antumbra.report.suggest import render_suggestions, suggested_cases
 from antumbra.report.terminal import render_summary
 
 app = typer.Typer(
@@ -77,6 +80,16 @@ Save = Annotated[
 MaxFileSize = Annotated[
     int,
     typer.Option(min=1, help="Largest .json file (MiB) read whole, and longest JSON Lines line."),
+]
+IgnoreTool = Annotated[
+    list[str] | None,
+    typer.Option(help="Leave out tools matching this glob, e.g. 'debug_*'. Repeatable."),
+]
+RenameTool = Annotated[
+    list[str] | None,
+    typer.Option(
+        help="Rename tools matching a glob: GLOB=NAME, e.g. 'search_v*=search'. Repeatable."
+    ),
 ]
 TraceUrl = Annotated[
     str | None,
@@ -154,13 +167,29 @@ class Inputs:
         )
 
 
+def _tool_names(ignore: list[str] | None, rename: list[str] | None) -> ToolNames:
+    rules: list[tuple[str, str]] = []
+    for rule in rename or []:
+        glob, sep, name = rule.rpartition("=")
+        if not (glob and sep and name):
+            raise ValueError("--rename-tool must look like GLOB=NAME")
+        rules.append((glob, name))
+    return ToolNames(ignore=tuple(ignore or ()), rename=tuple(rules))
+
+
 def _analyze(
-    inputs: Inputs, *, ngram: int, top: int, max_file_size: int, trace_url: str | None
+    inputs: Inputs,
+    *,
+    ngram: int,
+    top: int,
+    max_file_size: int,
+    trace_url: str | None,
+    tool_names: ToolNames,
 ) -> CoverageResult:
     warnings: list[str] = []
     template = check_template(trace_url) if trace_url is not None else None
     prod_runs, eval_runs = inputs.read(max_file_size * MIB, warnings)
-    result = compute_coverage(prod_runs, eval_runs, ngram_n=ngram, top=top)
+    result = compute_coverage(prod_runs, eval_runs, ngram_n=ngram, top=top, tool_names=tool_names)
     if template is not None:
         result = with_trace_urls(result, template)
     return result.model_copy(update={"warnings": warnings + result.warnings})
@@ -201,12 +230,19 @@ def analyze(
     save: Save = None,
     max_file_size: MaxFileSize = DEFAULT_MAX_FILE_BYTES // MIB,
     trace_url: TraceUrl = None,
+    ignore_tool: IgnoreTool = None,
+    rename_tool: RenameTool = None,
 ) -> None:
     """Compare production trajectories against eval trajectories and report coverage."""
     inputs = Inputs(prod, evals, traces, eval_filter)
     result = _guard(
         lambda: _analyze(
-            inputs, ngram=ngram, top=top, max_file_size=max_file_size, trace_url=trace_url
+            inputs,
+            ngram=ngram,
+            top=top,
+            max_file_size=max_file_size,
+            trace_url=trace_url,
+            tool_names=_tool_names(ignore_tool, rename_tool),
         )
     )
     _save(result, save)
@@ -252,6 +288,8 @@ def check(
     save: Save = None,
     max_file_size: MaxFileSize = DEFAULT_MAX_FILE_BYTES // MIB,
     trace_url: TraceUrl = None,
+    ignore_tool: IgnoreTool = None,
+    rename_tool: RenameTool = None,
 ) -> None:
     """Like analyze, then exit 1 if coverage misses a threshold or fell from a baseline."""
     base = _load_baseline(baseline) if baseline is not None else None
@@ -263,6 +301,7 @@ def check(
             top=ALL_GAPS,
             max_file_size=max_file_size,
             trace_url=trace_url,
+            tool_names=_tool_names(ignore_tool, rename_tool),
         )
     )
     outcome = _guard(
@@ -291,3 +330,39 @@ def check(
         typer.echo("\n".join([render_summary(result), "", *verdict]))
     if not outcome.passed:
         raise typer.Exit(CHECK_FAILED)
+
+
+@app.command()
+def suggest(
+    prod: Prod = None,
+    evals: Evals = None,
+    traces: Traces = None,
+    eval_filter: EvalFilter = None,
+    ngram: Ngram = 2,
+    top: Top = 10,
+    output_format: Annotated[
+        Format, typer.Option("--format", help="markdown (also for text) or json.")
+    ] = Format.markdown,
+    max_file_size: MaxFileSize = DEFAULT_MAX_FILE_BYTES // MIB,
+    trace_url: TraceUrl = None,
+    ignore_tool: IgnoreTool = None,
+    rename_tool: RenameTool = None,
+) -> None:
+    """List the eval cases to write next: one per uncovered family, largest first."""
+    inputs = Inputs(prod, evals, traces, eval_filter)
+    result = _guard(
+        lambda: _analyze(
+            inputs,
+            ngram=ngram,
+            top=top,
+            max_file_size=max_file_size,
+            trace_url=trace_url,
+            tool_names=_tool_names(ignore_tool, rename_tool),
+        )
+    )
+    _warn(result)
+    if output_format is Format.json:
+        cases = [c.model_dump() for c in suggested_cases(result)]
+        typer.echo(json.dumps(cases, indent=2, ensure_ascii=False))
+    else:
+        typer.echo(render_suggestions(result))

@@ -23,7 +23,7 @@ from pydantic import BaseModel
 
 from antumbra.families import FamilyKey, method_name, ngram_key
 from antumbra.model import Run
-from antumbra.paths import AbstractPath, build_path, format_path
+from antumbra.paths import AbstractPath, ToolNames, build_path, format_path
 
 MAX_EXAMPLES = 3
 SCHEMA_VERSION = 1
@@ -40,6 +40,7 @@ class Gap(BaseModel):
 
     family_id: str
     path: str
+    tools: list[str] = []
     prod_runs: int
     share: float
     runs_with_errors: int = 0
@@ -91,9 +92,9 @@ class _Family:
         self.paths[path] += 1
         self.runs_with_errors += any(s.status == "error" for s in run.steps)
 
-    def representative(self) -> str:
+    def representative(self) -> AbstractPath:
         """The most common exact path in the family; ties broken lexicographically."""
-        _, path = min((-count, format_path(p)) for p, count in self.paths.items())
+        _, _, path = min((-count, format_path(p), p) for p, count in self.paths.items())
         return path
 
 
@@ -123,11 +124,12 @@ def compute_coverage(
     *,
     ngram_n: int = 2,
     top: int = 10,
+    tool_names: ToolNames | None = None,
 ) -> CoverageResult:
     if not prod:
         raise ValueError("no production runs")
 
-    eval_paths = [build_path(r) for r in evals]
+    eval_paths = [build_path(r, tool_names) for r in evals]
     eval_families: dict[FamilyKey, _Family] = {}
     for run, path in zip(evals, eval_paths, strict=True):
         eval_families.setdefault(ngram_key(path, ngram_n), _Family()).add(run, path)
@@ -137,7 +139,7 @@ def compute_coverage(
     covered_runs = 0
     prod_has_tools = False
     for run in prod:
-        path = build_path(run)
+        path = build_path(run, tool_names)
         prod_has_tools = prod_has_tools or bool(path)
         key = ngram_key(path, ngram_n)
         covered_runs += key in eval_keys
@@ -160,7 +162,8 @@ def compute_coverage(
         (
             Gap(
                 family_id=family_id(key, ngram_n),
-                path=family.representative(),
+                path=format_path(family.representative()),
+                tools=list(family.representative()),
                 prod_runs=len(family.run_ids),
                 share=len(family.run_ids) / n,
                 runs_with_errors=family.runs_with_errors,
@@ -188,7 +191,7 @@ def compute_coverage(
             (
                 EvalOnlyFamily(
                     family_id=family_id(key, ngram_n),
-                    path=family.representative(),
+                    path=format_path(family.representative()),
                     eval_runs=len(family.run_ids),
                 )
                 for key, family in eval_families.items()

@@ -1,5 +1,8 @@
 """Path builder: reduce a run to an abstract path of tool calls."""
 
+from dataclasses import dataclass
+from fnmatch import fnmatchcase
+
 from antumbra.model import Run
 
 AbstractPath = tuple[str, ...]
@@ -7,9 +10,30 @@ AbstractPath = tuple[str, ...]
 NO_TOOLS = "(no tools)"
 
 
-def build_path(run: Run) -> AbstractPath:
+@dataclass(frozen=True)
+class ToolNames:
+    """How to clean up tool names before building paths.
+
+    ``ignore`` drops tools whose name matches any glob. ``rename`` maps names that
+    match a glob to a new name; the first matching rule wins. Both use the
+    original name, for example to merge versions: ``("search_v*", "search")``.
+    """
+
+    ignore: tuple[str, ...] = ()
+    rename: tuple[tuple[str, str], ...] = ()
+
+    def apply(self, name: str) -> str | None:
+        if any(fnmatchcase(name, glob) for glob in self.ignore):
+            return None
+        return next((new for glob, new in self.rename if fnmatchcase(name, glob)), name)
+
+
+def build_path(run: Run, names: ToolNames | None = None) -> AbstractPath:
     """Names of the run's tool and retriever steps, in order. Repeats (retries) are kept."""
-    return tuple(s.name for s in run.steps if s.kind in ("tool", "retriever"))
+    steps = (s.name for s in run.steps if s.kind in ("tool", "retriever"))
+    if names is None:
+        return tuple(steps)
+    return tuple(n for n in map(names.apply, steps) if n is not None)
 
 
 def format_path(path: AbstractPath) -> str:
