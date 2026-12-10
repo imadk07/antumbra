@@ -44,6 +44,7 @@ class Gap(BaseModel):
     prod_runs: int
     share: float
     runs_with_errors: int = 0
+    failing_tools: list[str] = []
     example_run_ids: list[str]
     example_urls: list[str] = []
 
@@ -87,11 +88,22 @@ class _Family:
     run_ids: list[str] = field(default_factory=list[str])
     paths: Counter[AbstractPath] = field(default_factory=Counter[AbstractPath])
     runs_with_errors: int = 0
+    failing_tools: Counter[str] = field(default_factory=Counter[str])
 
-    def add(self, run: Run, path: AbstractPath) -> None:
+    def add(self, run: Run, path: AbstractPath, names: ToolNames | None = None) -> None:
         self.run_ids.append(run.run_id)
         self.paths[path] += 1
         self.runs_with_errors += any(s.status == "error" for s in run.steps)
+        failed = {
+            s.name if names is None else names.apply(s.name)
+            for s in run.steps
+            if s.status == "error" and s.kind in ("tool", "retriever")
+        }
+        self.failing_tools.update(name for name in failed if name is not None)
+
+    def most_failing_tools(self) -> list[str]:
+        """Tools with an error span, by the number of runs they failed in."""
+        return [name for name, _ in sorted(self.failing_tools.items(), key=lambda i: (-i[1], i[0]))]
 
     def representative(self) -> AbstractPath:
         """The most common exact path in the family; ties broken lexicographically."""
@@ -151,7 +163,7 @@ def compute_coverage(
         prod_has_tool_spans = prod_has_tool_spans or bool(build_path(run))
         key = ngram_key(path, ngram_n)
         covered_runs += key in eval_keys
-        families.setdefault(key, _Family()).add(run, path)
+        families.setdefault(key, _Family()).add(run, path, tool_names)
 
     n = len(prod)
     ci_low, ci_high = wilson_interval(covered_runs, n)
@@ -179,6 +191,7 @@ def compute_coverage(
                 prod_runs=len(family.run_ids),
                 share=len(family.run_ids) / n,
                 runs_with_errors=family.runs_with_errors,
+                failing_tools=family.most_failing_tools(),
                 example_run_ids=family.run_ids[:MAX_EXAMPLES],
             )
             for key, family in families.items()

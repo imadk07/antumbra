@@ -104,6 +104,7 @@ def test_families_carry_stable_ids_error_counts_and_eval_only_families() -> None
 
     (gap,) = result.gaps
     assert (gap.path, gap.prod_runs, gap.runs_with_errors) == ("a > a", 2, 1)
+    assert gap.failing_tools == ["a"]
     assert gap.family_id == again.gaps[0].family_id
     assert gap.family_id != compute_coverage(prod, evals, ngram_n=1).gaps[0].family_id
     assert [(f.path, f.eval_runs) for f in result.eval_only] == [("c", 2)]

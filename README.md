@@ -51,7 +51,7 @@ Point `--prod` and `--evals` at your own OTLP/JSON exports (see [Getting traces 
 
 - `--ngram N`: path detail level. `1` groups runs by which tools ran. `2` (the default) also distinguishes order and retries.
 - `--outcomes`: mark failed steps, so `search (error) > search` (a retry after a failure) is a different family from `search > search` (two calls that both worked).
-- `--collapse-repeats`: merge consecutive identical steps, so `search > search` counts as `search`. With `--outcomes`, a retry after a failure stays visible. Path detail can move the coverage number a lot: try the report with and without these before choosing a gate.
+- `--collapse-repeats`: merge consecutive identical steps, so `search > search` counts as `search`. On its own it also merges a failed call with its retry, which can hide failure paths; use it with `--outcomes` so a retry after a failure stays visible. Path detail can move the coverage number a lot: try the report with and without these before choosing a gate.
 - `--format text|json|markdown`: `json` for scripts, `markdown` for pull request comments and CI summaries.
 - `--save FILE`: also write the JSON result, for example as a baseline for `check`.
 - `--top`: how many gaps to list.
@@ -72,7 +72,7 @@ Exit codes:
 
 - `antumbra analyze`: the coverage report.
 - `antumbra check`: the same, then exit `1` if coverage is below `--min-coverage`, fell more than `--max-drop` (default 0.02) from a `--baseline` result, or, with `--max-new-gap SHARE`, if a family that was not uncovered in the baseline now is and holds more than that share of traffic. Coverage is compared as a point estimate; the confidence interval is in the report. A baseline must use the same `--ngram`, `--outcomes`, `--collapse-repeats`, `--ignore-tool` and `--rename-tool` settings, so families can be matched.
-- `antumbra suggest`: the eval cases to write next, as a Markdown checklist (or `--format json`): one per uncovered family, with its tool sequence, traffic share and example runs.
+- `antumbra suggest`: the eval cases to write next, as a Markdown checklist (or `--format json`): one per uncovered family, with its tool sequence, traffic share and example runs. When most of a family's runs had a failed step, it names the failing tools and says to inject that fault in the eval harness, since no input alone will reproduce it.
 
 ## Using it in CI
 
