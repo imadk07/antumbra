@@ -1,0 +1,41 @@
+name: Bug report
+description: Antumbra crashed, rejected valid traces, or reported something wrong.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Do not paste production traces.** They can contain user data. Share a minimal, synthetic trace that shows the problem instead. Report security problems privately through the Security tab, not here.
+  - type: input
+    id: version
+    attributes:
+      label: Antumbra version
+      description: Output of `antumbra --version`, or the commit SHA.
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Command
+      description: The exact command you ran, and its exit code.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened
+      description: Output or error message, with any sensitive names removed.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: traces
+    attributes:
+      label: Trace source
+      description: Instrumentation library and convention (for example OpenInference via the OpenAI Agents SDK), exporter, and file format.

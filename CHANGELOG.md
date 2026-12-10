@@ -1,0 +1,24 @@
+# Changelog
+
+All notable changes to Antumbra are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/). Before 1.0, minor versions may change the command line and the JSON result.
+
+## [Unreleased]
+
+The first public release, planned as `v0.1.0`.
+
+### Added
+
+- `antumbra analyze`: traffic-weighted trajectory coverage with a 95% Wilson interval, the biggest uncovered path families with error counts and example runs, and eval-only families.
+- `antumbra check`: a CI gate on minimum coverage, common-path coverage, a drop against a saved baseline, or a new gap above a traffic share.
+- `antumbra suggest`: a checklist of eval cases to write, one per uncovered family; failure-driven gaps name the failing tools and recommend fault injection.
+- Common-path coverage (families with 2+ runs and `--min-share` of traffic) and a Good-Turing estimate of behaviour not yet seen.
+- Path options: `--ngram`, `--outcomes` (mark failed steps), `--collapse-repeats`, `--ignore-tool` and `--rename-tool`.
+- OTLP/JSON reader for the OpenInference and OpenTelemetry GenAI conventions: files, directories, gzip and stdin; one trace set split by `--eval-filter`.
+- Text, JSON and Markdown output, `--save` for baselines, and `--trace-url` links into tracing tools.
+- A GitHub Action that writes the report to the job summary, and a typed Python API.
+
+### Security
+
+- Only trace structure is read. Attribute values such as prompts, messages and tool arguments are never stored or printed, and names are sanitised for the terminal and escaped in Markdown.
+
+[Unreleased]: https://github.com/imadk07/antumbra/commits/main
