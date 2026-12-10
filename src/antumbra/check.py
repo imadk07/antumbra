@@ -1,0 +1,57 @@
+"""CI gate: pass or fail a coverage result against a threshold or an earlier result.
+
+Coverage values are compared as point estimates. The confidence interval is in
+the report, so a reviewer can judge whether a small change is noise.
+"""
+
+from pydantic import BaseModel
+
+from antumbra.coverage import CoverageResult
+
+# Shares are floats: 0.8 - 0.7 is 0.10000000000000009. Equal-at-the-limit passes.
+_EPS = 1e-9
+
+
+class CheckOutcome(BaseModel):
+    passed: bool
+    failures: list[str]
+    result: CoverageResult
+
+
+def run_check(
+    result: CoverageResult,
+    *,
+    min_coverage: float | None = None,
+    baseline: CoverageResult | None = None,
+    max_drop: float = 0.02,
+    max_new_gap: float | None = None,
+) -> CheckOutcome:
+    """Check ``result``. ``result.gaps`` must hold every gap, not only the top ones."""
+    if min_coverage is None and baseline is None:
+        raise ValueError("give --min-coverage, --baseline, or both")
+    if max_new_gap is not None and baseline is None:
+        raise ValueError("--max-new-gap needs --baseline")
+    failures: list[str] = []
+    if min_coverage is not None and result.coverage < min_coverage - _EPS:
+        failures.append(f"Coverage {result.coverage:.1%} is below the minimum {min_coverage:.1%}.")
+    if baseline is not None:
+        if baseline.method != result.method:
+            raise ValueError(
+                f"--baseline was made with {baseline.method}, this run uses {result.method}; "
+                "use the same --ngram"
+            )
+        drop = baseline.coverage - result.coverage
+        if drop > max_drop + _EPS:
+            failures.append(
+                f"Coverage fell from {baseline.coverage:.1%} to {result.coverage:.1%}, "
+                f"more than the allowed {max_drop * 100:.1f} points."
+            )
+        if max_new_gap is not None:
+            known = set(baseline.uncovered_family_ids)
+            failures.extend(
+                f"New uncovered family {gap.path} holds {gap.share:.1%} of production "
+                f"traffic (limit {max_new_gap:.1%})."
+                for gap in result.gaps
+                if gap.family_id not in known and gap.share > max_new_gap + _EPS
+            )
+    return CheckOutcome(passed=not failures, failures=failures, result=result)

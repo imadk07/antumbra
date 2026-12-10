@@ -45,7 +45,8 @@ Method: tool-ngram-bag(n=2) (baseline). Uncovered means unchecked, not broken.
 Point `--prod` and `--evals` at your own OTLP/JSON exports (a file or a directory of `.json` / `.jsonl` files), for example from the OpenTelemetry Collector file exporter. Useful flags:
 
 - `--ngram N`: path detail level. `1` groups runs by which tools ran. `2` (the default) also distinguishes order and retries.
-- `--json`: the full result, for scripts.
+- `--format text|json|markdown`: `json` for scripts, `markdown` for pull request comments and CI summaries.
+- `--save FILE`: also write the JSON result, for example as a baseline for `check`.
 - `--top`: how many gaps to list.
 - `--max-file-size MIB` (default 512): the largest `.json` file read whole. Larger files are only read as JSON Lines, which streams. It also caps the length of any one JSON Lines line.
 
@@ -53,9 +54,10 @@ If no tool spans are recognised in your traces, or no eval runs are found, Antum
 
 Exit codes:
 
-- `0`: the report was produced (warnings, if any, are on stderr).
-- `1`: an internal error. No trace content is shown; please report it.
+- `0`: the report was produced, and `check` passed (warnings, if any, are on stderr).
+- `1`: `antumbra check` failed.
 - `2`: bad input, such as a missing path, invalid JSON or no production runs.
+- `3`: an internal error. No trace content is shown; please report it.
 
 ## What Antumbra keeps from your traces
 

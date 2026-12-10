@@ -33,7 +33,7 @@ def test_analyze_demo_fixtures() -> None:
     assert lines[5].startswith("          27 runs, 27 with an error span. Examples: prod-")
     assert lines[-1].endswith("Uncovered means unchecked, not broken.")
 
-    as_json = analyze("--json")
+    as_json = analyze("--format", "json")
     assert as_json.exit_code == 0
     parsed = CoverageResult.model_validate_json(as_json.output)
     assert parsed.coverage == 0.64
@@ -78,3 +78,40 @@ def test_crash_prints_no_trace_content(tmp_path: Path) -> None:
     assert "t.jsonl:2" in result.stderr
     assert "SECRET_USER_TEXT" not in result.stderr
     assert "Traceback" not in result.stderr
+
+
+def test_check_exit_codes_at_the_threshold(tmp_path: Path) -> None:
+    # The demo fixtures have exactly 64% coverage.
+    saved = tmp_path / "base.json"
+    passed = runner.invoke(
+        app,
+        [
+            "check",
+            "--prod",
+            str(DEMO / "prod"),
+            "--evals",
+            str(DEMO / "evals"),
+            "--min-coverage",
+            "0.64",
+            "--save",
+            str(saved),
+        ],
+    )
+    failed = runner.invoke(
+        app,
+        [
+            "check",
+            "--prod",
+            str(DEMO / "prod"),
+            "--evals",
+            str(DEMO / "evals"),
+            "--min-coverage",
+            "0.65",
+        ],
+    )
+
+    assert passed.exit_code == 0, passed.output
+    assert passed.output.rstrip().endswith("Coverage check passed.")
+    assert failed.exit_code == 1
+    assert "Coverage 64.0% is below the minimum 65.0%" in failed.output
+    assert CoverageResult.model_validate_json(saved.read_text()).coverage == 0.64

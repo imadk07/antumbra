@@ -1,15 +1,20 @@
 """Command line interface."""
 
+import sys
+from collections.abc import Callable
+from enum import StrEnum
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, NoReturn, TypeVar
 
 import typer
 from pydantic import ValidationError
 
 from antumbra import __version__
-from antumbra.coverage import compute_coverage
+from antumbra.check import CheckOutcome, run_check
+from antumbra.coverage import CoverageResult, compute_coverage
 from antumbra.readers.otlp import DEFAULT_MAX_FILE_BYTES, TraceReadError, read_runs
 from antumbra.report.links import check_template, with_trace_urls
+from antumbra.report.markdown import render_check_markdown, render_markdown
 from antumbra.report.terminal import render_summary
 
 app = typer.Typer(
@@ -20,9 +25,44 @@ app = typer.Typer(
     pretty_exceptions_enable=False,
 )
 
-INTERNAL_ERROR = 1
+CHECK_FAILED = 1
 INPUT_ERROR = 2
+INTERNAL_ERROR = 3
 MIB = 1024 * 1024
+ALL_GAPS = sys.maxsize
+
+T = TypeVar("T")
+
+
+class Format(StrEnum):
+    text = "text"
+    json = "json"
+    markdown = "markdown"
+
+
+Prod = Annotated[
+    Path, typer.Option(help="Production traces: an OTLP/JSON file or a directory of them.")
+]
+Evals = Annotated[
+    Path, typer.Option(help="Eval-run traces: an OTLP/JSON file or a directory of them.")
+]
+Ngram = Annotated[int, typer.Option(min=1, help="Path detail level: tool-name n-gram size.")]
+Top = Annotated[int, typer.Option(min=1, help="Number of gaps to list.")]
+FormatOpt = Annotated[Format, typer.Option("--format", help="Output format.")]
+Save = Annotated[
+    Path | None,
+    typer.Option(help="Also write the full JSON result to this file (use it as a --baseline)."),
+]
+MaxFileSize = Annotated[
+    int,
+    typer.Option(min=1, help="Largest .json file (MiB) read whole, and longest JSON Lines line."),
+]
+TraceUrl = Annotated[
+    str | None,
+    typer.Option(
+        help="Link template for example runs, e.g. https://tracing.example/trace/{run_id}."
+    ),
+]
 
 
 def _version_callback(value: bool) -> None:
@@ -43,57 +83,157 @@ def main(
     """antumbra: trajectory coverage for agent eval suites."""
 
 
+def _fail(message: str, code: int) -> NoReturn:
+    typer.echo(f"error: {message}", err=True)
+    raise typer.Exit(code)
+
+
+def _guard(fn: Callable[[], T]) -> T:
+    """Run ``fn``, turning every failure into a one-line message with no trace content."""
+    try:
+        return fn()
+    except TraceReadError as e:
+        _fail(str(e), INPUT_ERROR)
+    except ValidationError as e:
+        # pydantic messages repeat input values, so name the error count only.
+        _fail(f"invalid trace data ({e.error_count()} validation errors)", INPUT_ERROR)
+    except ValueError as e:
+        _fail(str(e), INPUT_ERROR)
+    except Exception as e:
+        _fail(f"internal error ({type(e).__name__}); no trace content shown", INTERNAL_ERROR)
+
+
+def _analyze(
+    prod: Path, evals: Path, *, ngram: int, top: int, max_file_size: int, trace_url: str | None
+) -> CoverageResult:
+    warnings: list[str] = []
+    limit = max_file_size * MIB
+    template = check_template(trace_url) if trace_url is not None else None
+    prod_runs = read_runs(prod, max_file_bytes=limit, warnings=warnings)
+    eval_runs = read_runs(evals, max_file_bytes=limit, warnings=warnings)
+    result = compute_coverage(prod_runs, eval_runs, ngram_n=ngram, top=top)
+    if template is not None:
+        result = with_trace_urls(result, template)
+    return result.model_copy(update={"warnings": warnings + result.warnings})
+
+
+def _save(result: CoverageResult, path: Path | None) -> None:
+    if path is None:
+        return
+    try:
+        path.write_text(result.model_dump_json(indent=2) + "\n", encoding="utf-8")
+    except OSError as e:
+        _fail(f"{path}: cannot write ({type(e).__name__})", INPUT_ERROR)
+
+
+def _load_baseline(path: Path) -> CoverageResult:
+    try:
+        return CoverageResult.model_validate_json(path.read_bytes())
+    except OSError as e:
+        _fail(f"{path}: cannot read baseline ({type(e).__name__})", INPUT_ERROR)
+    except ValidationError:
+        _fail(f"{path}: not an antumbra JSON result (make one with --save)", INPUT_ERROR)
+
+
+def _warn(result: CoverageResult) -> None:
+    for warning in result.warnings:
+        typer.echo(f"warning: {warning}", err=True)
+
+
 @app.command()
 def analyze(
-    prod: Annotated[
-        Path, typer.Option(help="Production traces: an OTLP/JSON file or a directory of them.")
-    ],
-    evals: Annotated[
-        Path, typer.Option(help="Eval-run traces: an OTLP/JSON file or a directory of them.")
-    ],
-    ngram: Annotated[
-        int, typer.Option(min=1, help="Path detail level: tool-name n-gram size.")
-    ] = 2,
-    top: Annotated[int, typer.Option(min=1, help="Number of gaps to list.")] = 10,
-    json_output: Annotated[
-        bool, typer.Option("--json", help="Print the full result as JSON.")
-    ] = False,
-    max_file_size: Annotated[
-        int,
-        typer.Option(
-            min=1,
-            help="Largest .json file (MiB) read whole, and longest JSON Lines line.",
-        ),
-    ] = DEFAULT_MAX_FILE_BYTES // MIB,
-    trace_url: Annotated[
-        str | None,
-        typer.Option(
-            help="Link template for example runs, e.g. https://tracing.example/trace/{run_id}.",
-        ),
-    ] = None,
+    prod: Prod,
+    evals: Evals,
+    ngram: Ngram = 2,
+    top: Top = 10,
+    output_format: FormatOpt = Format.text,
+    save: Save = None,
+    max_file_size: MaxFileSize = DEFAULT_MAX_FILE_BYTES // MIB,
+    trace_url: TraceUrl = None,
 ) -> None:
     """Compare production trajectories against eval trajectories and report coverage."""
-    read_warnings: list[str] = []
-    try:
-        limit = max_file_size * MIB
-        prod_runs = read_runs(prod, max_file_bytes=limit, warnings=read_warnings)
-        eval_runs = read_runs(evals, max_file_bytes=limit, warnings=read_warnings)
-        result = compute_coverage(prod_runs, eval_runs, ngram_n=ngram, top=top)
-        if trace_url is not None:
-            result = with_trace_urls(result, check_template(trace_url))
-    except TraceReadError as e:
-        typer.echo(f"error: {e}", err=True)
-        raise typer.Exit(INPUT_ERROR) from None
-    except ValidationError as e:
-        # pydantic messages repeat input values, so name the error type only.
-        typer.echo(f"error: invalid trace data ({e.error_count()} validation errors)", err=True)
-        raise typer.Exit(INPUT_ERROR) from None
-    except ValueError as e:
-        typer.echo(f"error: {e}", err=True)
-        raise typer.Exit(INPUT_ERROR) from None
-    except Exception as e:
-        typer.echo(f"error: internal error ({type(e).__name__}); no trace content shown", err=True)
-        raise typer.Exit(INTERNAL_ERROR) from None
-    for warning in read_warnings + result.warnings:
-        typer.echo(f"warning: {warning}", err=True)
-    typer.echo(result.model_dump_json(indent=2) if json_output else render_summary(result))
+    result = _guard(
+        lambda: _analyze(
+            prod, evals, ngram=ngram, top=top, max_file_size=max_file_size, trace_url=trace_url
+        )
+    )
+    _save(result, save)
+    _warn(result)
+    if output_format is Format.json:
+        typer.echo(result.model_dump_json(indent=2))
+    elif output_format is Format.markdown:
+        typer.echo(render_markdown(result))
+    else:
+        typer.echo(render_summary(result))
+
+
+@app.command()
+def check(
+    prod: Prod,
+    evals: Evals,
+    min_coverage: Annotated[
+        float | None,
+        typer.Option(min=0.0, max=1.0, help="Fail if coverage is below this share, e.g. 0.6."),
+    ] = None,
+    baseline: Annotated[
+        Path | None,
+        typer.Option(help="An earlier result saved with --save, to compare against."),
+    ] = None,
+    max_drop: Annotated[
+        float,
+        typer.Option(min=0.0, max=1.0, help="With --baseline: largest allowed fall in coverage."),
+    ] = 0.02,
+    max_new_gap: Annotated[
+        float | None,
+        typer.Option(
+            min=0.0,
+            max=1.0,
+            help="With --baseline: fail if a family uncovered now but not in the baseline "
+            "holds more than this share of production traffic.",
+        ),
+    ] = None,
+    ngram: Ngram = 2,
+    top: Top = 10,
+    output_format: FormatOpt = Format.text,
+    save: Save = None,
+    max_file_size: MaxFileSize = DEFAULT_MAX_FILE_BYTES // MIB,
+    trace_url: TraceUrl = None,
+) -> None:
+    """Like analyze, then exit 1 if coverage misses a threshold or fell from a baseline."""
+    base = _load_baseline(baseline) if baseline is not None else None
+    full = _guard(
+        lambda: _analyze(
+            prod,
+            evals,
+            ngram=ngram,
+            top=ALL_GAPS,
+            max_file_size=max_file_size,
+            trace_url=trace_url,
+        )
+    )
+    outcome = _guard(
+        lambda: run_check(
+            full,
+            min_coverage=min_coverage,
+            baseline=base,
+            max_drop=max_drop,
+            max_new_gap=max_new_gap,
+        )
+    )
+    result = full.model_copy(update={"gaps": full.gaps[:top]})
+    outcome = CheckOutcome(passed=outcome.passed, failures=outcome.failures, result=result)
+    _save(result, save)
+    _warn(result)
+    if output_format is Format.json:
+        typer.echo(outcome.model_dump_json(indent=2))
+    elif output_format is Format.markdown:
+        typer.echo(render_check_markdown(outcome))
+    else:
+        verdict = (
+            ["Coverage check passed."]
+            if outcome.passed
+            else ["Coverage check failed:"] + [f"  - {f}" for f in outcome.failures]
+        )
+        typer.echo("\n".join([render_summary(result), "", *verdict]))
+    if not outcome.passed:
+        raise typer.Exit(CHECK_FAILED)

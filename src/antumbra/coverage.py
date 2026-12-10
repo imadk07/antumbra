@@ -69,6 +69,7 @@ class CoverageResult(BaseModel):
     ngram_n: int
     method: str
     gaps: list[Gap]
+    uncovered_family_ids: list[str] = []
     eval_only: list[EvalOnlyFamily] = []
     warnings: list[str] = []
 
@@ -182,6 +183,7 @@ def compute_coverage(
         ngram_n=ngram_n,
         method=method_name(ngram_n),
         gaps=gaps[:top],
+        uncovered_family_ids=sorted(g.family_id for g in gaps),
         eval_only=sorted(
             (
                 EvalOnlyFamily(
