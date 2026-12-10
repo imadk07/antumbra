@@ -1,35 +1,59 @@
-# Antumbra
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/logo-light.png">
+    <img alt="Antumbra" src="https://raw.githubusercontent.com/imadk07/antumbra/main/docs/assets/logo-light.png" width="420">
+  </picture>
+</p>
 
-**Status: pre-alpha, unvalidated.** The coverage metric has not yet been shown to predict real failures. A validation study will follow v0.1.
+<p align="center">
+  <strong>Code coverage for AI agents.</strong><br>
+  Find out what share of your agent's real production behaviour your eval suite actually tests.
+</p>
 
-Antumbra is an open source command line tool. It measures how much of what an AI agent really does in production is covered by its eval suite, and lists the common behaviours that no test touches.
+<p align="center">
+  <a href="https://github.com/imadk07/antumbra/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/imadk07/antumbra/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/imadk07/antumbra/blob/main/LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue.svg"></a>
+  <img alt="Python 3.11 to 3.13" src="https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue.svg">
+  <img alt="Status: pre-alpha" src="https://img.shields.io/badge/status-pre--alpha-orange.svg">
+</p>
 
-Eval tests are written by hand, so they cover the situations someone imagined. Production traffic contains situations nobody imagined: a tool times out, the agent retries twice, then it falls back to asking the user. Antumbra does not judge the agent. It checks the tests: *do you have tests for what production actually does?*
+---
 
-- Reads OpenTelemetry traces (OTLP/JSON, with OpenInference or GenAI semantic conventions). It is vendor neutral.
-- Reduces each run to an abstract path of tool calls. Attribute values (prompts, messages, tool arguments, inputs and outputs) are never stored or printed.
-- Reports traffic-weighted trajectory coverage with a 95% confidence interval, and the largest uncovered path families.
+Eval suites are written by hand, so they test what someone imagined. Production is full of what nobody imagined: a tool times out, the agent retries twice, then falls back to asking the user. That is how green evals still ship failures.
 
-Uncovered means unchecked, not broken.
+Antumbra reads the OpenTelemetry traces you already have, reduces every run to its sequence of tool calls, and tells you **what share of production traffic follows paths your evals never take**, with a confidence interval and the biggest gaps listed. It runs locally or as a GitHub Action, keeps no prompt or user text, and can fail a build when coverage drops.
+
+> [!NOTE]
+> **Pre-alpha.** Antumbra does not judge your agent; it audits your tests. *Uncovered means unchecked, not broken.* Whether low coverage predicts failures is an open question that a validation study will test.
+
+## Features
+
+- **Trajectory coverage with honest statistics.** Traffic-weighted coverage with a 95% Wilson interval, so 30 of 30 covered runs reports roughly 89 to 100%, not a false 100%. A separate figure covers the common paths, plus a Good-Turing estimate of behaviour your sample has not shown yet.
+- **The gaps, ranked.** The largest uncovered path families, how many of their runs had errors, and example trace ids or links into your tracing tool.
+- **A to-do list of evals.** `antumbra suggest` turns gaps into eval cases to write, and flags gaps that need fault injection rather than a new input.
+- **A CI gate.** Fail on a minimum coverage, a drop against a saved baseline, or a new gap above a traffic share. Markdown output for job summaries and PR comments.
+- **Vendor neutral.** Plain OTLP/JSON with the OpenInference or OpenTelemetry GenAI conventions, from any OpenTelemetry pipeline, for example the Collector's file exporter. Works alongside Langfuse, Phoenix or Braintrust rather than instead of them.
+- **Private by design.** Only structure is read. Prompts, messages and tool arguments are never stored or printed.
+- **Deterministic and fast.** No LLM in the loop: the same traces give the same number. 100,000 runs in about 5 seconds.
 
 ## Quickstart
 
-Antumbra is not on PyPI yet; the first release will be `v0.1.0`. Until then, install it from a clone with [uv](https://docs.astral.sh/uv/) and point it at your traces:
+Antumbra is not on PyPI yet. Until `v0.1.0`, install it from a clone with [uv](https://docs.astral.sh/uv/):
 
 ```bash
+git clone https://github.com/imadk07/antumbra && cd antumbra
 uv tool install .
 antumbra analyze --prod traces/prod/ --evals traces/evals/
 ```
 
-To try it on a demo dataset, run it from a clone of [the repository](https://github.com/imadk07/antumbra):
+No traces handy? Generate a demo set for a synthetic support agent whose evals leave out three behaviours:
 
 ```bash
 uv sync
 uv run python scripts/make_demo_traces.py --out examples/demo
 uv run antumbra analyze --prod examples/demo/prod --evals examples/demo/evals
 ```
-
-This generates traces for a synthetic support agent whose evals leave out three behaviours, then reports:
 
 ```
 Production runs: 2,000    Eval runs: 40
@@ -47,59 +71,33 @@ Biggest gaps (share of production traffic, 0 eval cases):
 Method: tool-ngram-bag(n=2) (baseline). Uncovered means unchecked, not broken.
 ```
 
-Real agents often produce a long tail of one-off paths, which pulls the overall number down. "Common paths coverage" counts only the families with at least two runs and `--min-share` (default 1%) of traffic, so you can see how well the frequent behaviour is tested. "Not yet seen" is the Good-Turing estimate of behaviour the sample has not shown at all: the share of runs whose path appeared exactly once. It is an estimate, not a measurement, and is unvalidated.
+Then turn the gaps into work:
 
-The examples are trace ids: open them in your tracing tool to see what happened, or pass `--trace-url 'https://your-tracing-tool/trace/{run_id}'` to print links. If an eval family matches no production run, an "Eval-only families" section lists it.
+```bash
+antumbra suggest --prod examples/demo/prod --evals examples/demo/evals    # eval cases to write
+antumbra check --prod examples/demo/prod --evals examples/demo/evals --min-coverage 0.7   # exits 1
+```
 
-Point `--prod` and `--evals` at your own OTLP/JSON exports (see [Getting traces in](#getting-traces-in)). Useful flags:
+## How it works
 
-- `--ngram N`: path detail level. `1` groups runs by which tools ran. `2` (the default) also distinguishes order and retries.
-- `--outcomes`: mark failed steps, so `search (error) > search` (a retry after a failure) is a different family from `search > search` (two calls that both worked).
-- `--collapse-repeats`: merge consecutive identical steps, so `search > search` counts as `search`. On its own it also merges a failed call with its retry, which can hide failure paths; use it with `--outcomes` so a retry after a failure stays visible. Path detail can move the coverage number a lot: try the report with and without these before choosing a gate.
-- `--format text|json|markdown`: `json` for scripts, `markdown` for pull request comments and CI summaries.
-- `--save FILE`: also write the JSON result, for example as a baseline for `check`.
-- `--top`: how many gaps to list.
-- `--trace-url TEMPLATE`: link each example run into your tracing tool; `{run_id}` is replaced by the trace id.
-- `--ignore-tool GLOB`, `--rename-tool GLOB=NAME` (repeatable): drop noisy tools, or merge names such as `search_v*=search`, before paths are compared.
-- `--max-file-size MIB` (default 512): the largest `.json` file read whole. Larger files are only read as JSON Lines, which streams. It also caps the length of any one JSON Lines line.
+1. **Read.** Spans are grouped into runs by trace id. Only structure is kept: span ids, kinds, names, times and status.
+2. **Path.** Each run becomes its ordered tool calls, e.g. `lookup_order > lookup_order > ask_user`. With `--outcomes`, failed steps are marked: `lookup_order (error) > lookup_order`.
+3. **Family.** Paths with the same bag of tool-name n-grams form one family, with a stable `family_id`.
+4. **Coverage.** The share of production runs whose family has at least one eval run. A family that production uses and no eval reaches is a gap.
 
-If no tool spans are recognised in your traces, or no eval runs are found, Antumbra prints a warning on stderr instead of silently reporting a misleading number.
-
-Exit codes:
-
-- `0`: the report was produced, and `check` passed (warnings, if any, are on stderr).
-- `1`: `antumbra check` failed.
-- `2`: bad input, such as a missing path, invalid JSON or no production runs.
-- `3`: an internal error. No trace content is shown; please report it.
-
-## Commands
-
-- `antumbra analyze`: the coverage report.
-- `antumbra check`: the same, then exit `1` if coverage is below `--min-coverage`, fell more than `--max-drop` (default 0.02) from a `--baseline` result, if common-path coverage is below `--min-common-coverage`, or, with `--max-new-gap SHARE`, if a family that was not uncovered in the baseline now is and holds more than that share of traffic. Coverage is compared as a point estimate; the confidence interval is in the report. A baseline must use the same `--ngram`, `--outcomes`, `--collapse-repeats`, `--ignore-tool` and `--rename-tool` settings, so families can be matched.
-- `antumbra suggest`: the eval cases to write next, as a Markdown checklist (or `--format json`): one per uncovered family, with its tool sequence, traffic share and example runs. When most of a family's runs had a failed step, it names the failing tools and says to inject that fault in the eval harness, since no input alone will reproduce it.
-
-## Using it in CI
-
-With the GitHub Action, the report goes to the job summary and the job fails when the check fails:
+## Use it in CI
 
 ```yaml
 - uses: imadk07/antumbra@main # pin to a release commit SHA once v0.1.0 is out
-  id: coverage
   with:
     prod: traces/prod
     evals: traces/evals
     min-coverage: "0.6"
 ```
 
-Inputs: `prod`, `evals`, `traces`, `eval-filter`, `min-coverage`, `min-common-coverage`, `min-share`, `baseline`, `max-drop`, `max-new-gap`, `ngram`, `outcomes`, `collapse-repeats`, `top`, `trace-url`. Outputs: `coverage`, `passed`, and `result-file`, a JSON result you can keep (for example as an artifact) and pass as `baseline` next time. Without `min-coverage`, `min-common-coverage` or `baseline` it only reports. The action installs antumbra's locked, hash-checked dependencies into its own virtual environment and leaves your job's Python unchanged.
+The report lands in the job summary, and the job fails when the gate does. Keep the `result-file` output and pass it back as `baseline` to fail on regressions instead of a fixed number. See the [Action reference](https://github.com/imadk07/antumbra/blob/main/docs/usage.md#github-action).
 
-Anywhere else, run the CLI directly:
-
-```bash
-antumbra check --prod traces/prod --evals traces/evals --min-coverage 0.6 --format markdown --save coverage.json
-```
-
-## Using it from Python
+## Use it from Python
 
 ```python
 from pathlib import Path
@@ -107,66 +105,35 @@ from pathlib import Path
 from antumbra import compute_coverage, read_runs, render_summary
 
 result = compute_coverage(read_runs(Path("traces/prod")), read_runs(Path("traces/evals")))
-print(result.coverage, [gap.tools for gap in result.gaps])
 print(render_summary(result))
 ```
 
-The package is typed (`py.typed`). The JSON result has a `schema_version` field, which changes when the format does.
+## Documentation
 
-## Getting traces in
+- **[Usage reference](https://github.com/imadk07/antumbra/blob/main/docs/usage.md)**: every command and option, exit codes, the Action, the Python API, and how to export traces.
+- **[Design spec](https://github.com/imadk07/antumbra/blob/main/docs/spec.md)**: the problem, prior art, the approaches considered, and the validation plan.
+- **[Changelog](https://github.com/imadk07/antumbra/blob/main/CHANGELOG.md)**
 
-Antumbra reads OTLP/JSON: a file, a directory of `.json`, `.jsonl`, `.json.gz` or `.jsonl.gz` files, or `-` for stdin.
+## Privacy
 
-**Production and eval traces in separate places:** `--prod DIR --evals DIR`.
+Antumbra keeps trace and span ids, span kinds, start and end times, status, error type, and **span and tool names**. Attribute values such as prompts, messages, tool arguments, inputs and outputs are never stored or printed, including in error messages. Names are printed with control characters replaced, so they cannot rewrite your terminal, and escaped in Markdown, so they cannot inject links or HTML.
 
-**Both in one place**, which is common when evals export to the same backend: tag eval runs with an attribute, for example the resource attribute `deployment.environment=eval`, and split on it:
+Standard instrumentation uses fixed names such as `lookup_order`. If your own instrumentation puts user data into a span or tool name, that data will appear in the report.
 
-```bash
-antumbra analyze --traces traces/ --eval-filter deployment.environment=eval
-```
+## Status and limitations
 
-A run counts as an eval when any of its spans, or a span's resource, has that attribute value. The value is compared and never stored.
+Antumbra is pre-alpha and the metric is unvalidated. Known limits today:
 
-**Writing OTLP/JSON files.** If your agent already exports OpenTelemetry traces, add the [Collector file exporter](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/exporter/fileexporter) next to your existing backend:
+- Tool calls are recognised in the OpenInference and OpenTelemetry GenAI conventions only.
+- One run is one trace: multi-turn sessions spread over several traces are split, parallel tool calls are ordered by start time, and sub-agent calls are flattened.
+- Coverage is necessary, not sufficient: an eval that takes the right path but checks nothing still counts as covering it.
 
-```yaml
-receivers:
-  otlp:
-    protocols:
-      grpc:
-      http:
-exporters:
-  file:
-    path: ./traces/prod/traces.jsonl
-    rotation:
-      max_megabytes: 100
-service:
-  pipelines:
-    traces:
-      receivers: [otlp]
-      exporters: [file] # plus the exporter for your tracing backend
-```
+The roadmap is in the [design spec](https://github.com/imadk07/antumbra/blob/main/docs/spec.md): outcome-aware clustering of paths, session-level runs, more trace conventions, and a published validation study.
 
-The file exporter only compresses with zstd. Antumbra reads gzip, so decompress zstd files through stdin: `zstd -dc traces.jsonl.zst | antumbra analyze --prod - --evals traces/evals/`.
+## Contributing
 
-## What Antumbra keeps from your traces
-
-Only structure: trace and span ids, span kinds, start and end times, status, error type, and **span and tool names**. Attribute values such as prompts, messages, tool arguments, inputs and outputs are never stored or printed, including in error messages.
-
-Names are printed in the report, with control characters replaced so they cannot rewrite your terminal. Standard instrumentation uses fixed names such as `lookup_order`. If your own instrumentation puts user data into a span or tool name, that data will appear in the report.
-
-## How it works
-
-1. **Read.** Spans are grouped into runs by trace id. Tool calls are recognised by the OpenInference (`openinference.span.kind=TOOL`) or GenAI (`gen_ai.operation.name=execute_tool`) conventions.
-2. **Path.** Each run becomes its ordered list of tool names, for example `lookup_order > lookup_order > ask_user`.
-3. **Family.** Paths with the same multiset of tool-name n-grams form one family. This is the simple baseline; an outcome-aware, clustering-based comparer comes next.
-4. **Coverage.** The share of production runs whose family has at least one eval run. Coverage is a binomial proportion, so the 95% CI is a Wilson score interval. It stays honest with few runs or coverage near 0% or 100%: 30 of 30 covered reports roughly 89 to 100%, not 100 to 100%.
-
-## Docs
-
-- [Design spec](https://github.com/imadk07/antumbra/blob/main/docs/spec.md)
-- [Security policy](https://github.com/imadk07/antumbra/blob/main/SECURITY.md)
+Issues and pull requests are welcome. Read [CONTRIBUTING.md](https://github.com/imadk07/antumbra/blob/main/CONTRIBUTING.md) for setup and the checks to run, and the [code of conduct](https://github.com/imadk07/antumbra/blob/main/CODE_OF_CONDUCT.md). Report security problems privately, as described in [SECURITY.md](https://github.com/imadk07/antumbra/blob/main/SECURITY.md).
 
 ## License
 
-Apache-2.0
+[Apache-2.0](https://github.com/imadk07/antumbra/blob/main/LICENSE)
